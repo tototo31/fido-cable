@@ -1,0 +1,6 @@
+caBLE helper adapted from joostd/fido-hybrid-transport (Apache-2.0).
+https://github.com/joostd/fido-hybrid-transport
+
+Used here as the live hybrid authenticator path: BLE proximity advert,
+Google tunnel registration (cable.ua5v.com), Noise handshake, and USB
+CTAPHID relay via python3-fido2.
