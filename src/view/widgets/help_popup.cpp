@@ -165,9 +165,18 @@ void HelpPopup::update_rows(model::AppPage page) {
             continue;
         }
         lv_obj_remove_flag(rows_[i].row, LV_OBJ_FLAG_HIDDEN);
-        const auto& row = home ? kKeysRows[i] : kSubRows[i];
-        lv_label_set_text(rows_[i].key, row.key);
-        lv_label_set_text(rows_[i].action, row.action);
+        const char* key = home ? kKeysRows[i].key : kSubRows[i].key;
+        const char* action = home ? kKeysRows[i].action : kSubRows[i].action;
+        if (home && view_model_.showing_pcsc() && view_model_.pcsc_available() && i == 2) {
+            key = "8";
+            action = "Read card";
+        }
+        if (home && i == 4 && view_model_.pcsc_available()) {
+            key = "5";
+            action = view_model_.showing_pcsc() ? "Show USB keys" : "Show PC/SC";
+        }
+        lv_label_set_text(rows_[i].key, key);
+        lv_label_set_text(rows_[i].action, action);
     }
 }
 

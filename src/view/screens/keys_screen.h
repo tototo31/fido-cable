@@ -2,6 +2,8 @@
 
 #include "base_screen.h"
 
+#include "lvgl.h"
+
 namespace screen {
 
 class KeysScreen : public BaseScreen {
@@ -10,6 +12,15 @@ public:
 
 protected:
     void build_content(lv_obj_t* content) override;
+
+private:
+    void apply_source();
+    static void source_changed_cb(lv_observer_t* observer, lv_subject_t* subject);
+
+    lv_obj_t* status_{nullptr};
+    lv_obj_t* list_{nullptr};
+    lv_obj_t* pcsc_{nullptr};
+    lv_obj_t* hint_{nullptr};
 };
 
 } // namespace screen

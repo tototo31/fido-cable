@@ -47,6 +47,14 @@ NavBar::~NavBar() {
         lv_observer_remove(theme_observer_);
         theme_observer_ = nullptr;
     }
+    if (pcsc_observer_) {
+        lv_observer_remove(pcsc_observer_);
+        pcsc_observer_ = nullptr;
+    }
+    if (source_observer_) {
+        lv_observer_remove(source_observer_);
+        source_observer_ = nullptr;
+    }
 }
 
 void NavBar::build() {
@@ -69,6 +77,8 @@ void NavBar::build() {
     create_shortcut_hints();
     page_observer_ = reactive::observe_obj(core_obj_, view_model_.current_page_subject(), update_icons_cb, this);
     theme_observer_ = reactive::observe_obj(core_obj_, view_model_.dark_mode_subject(), update_icons_cb, this);
+    pcsc_observer_ = reactive::observe_obj(core_obj_, view_model_.pcsc_available_subject(), update_icons_cb, this);
+    source_observer_ = reactive::observe_obj(core_obj_, view_model_.show_pcsc_subject(), update_icons_cb, this);
     update_icon_buttons();
 }
 
@@ -142,12 +152,15 @@ void NavBar::update_icon_buttons() {
     const auto colors = view::palette(is_dark_mode);
     const char* theme_icon = is_dark_mode ? ICON_SUN : ICON_MOON;
 
+    const bool pcsc_available = view_model_.pcsc_available();
+    const bool read_card = pcsc_available && view_model_.showing_pcsc();
+    const char* source_icon = view_model_.showing_pcsc() ? ICON_USB : ICON_CREDIT_CARD;
     const std::array<IconSpec, 5> home_icons = {{
         {ICON_SIGN_OUT, request_quit_cb},
-        {ICON_ARROWS_CLOCKWISE, refresh_devices_cb},
+        {pcsc_available ? source_icon : "", pcsc_available ? toggle_keys_source_cb : nullptr},
         {theme_icon, toggle_theme_cb},
         {ICON_CAMERA, begin_scan_cb},
-        {ICON_SQUARE_ARROW_RIGHT, open_selected_cb},
+        {read_card ? ICON_INFO : ICON_SQUARE_ARROW_RIGHT, read_card ? interrogate_card_cb : open_selected_cb},
     }};
     const std::array<IconSpec, 5> sub_icons = {{
         {"", nullptr},
@@ -187,9 +200,10 @@ void NavBar::update_icon_buttons() {
                 lv_obj_add_flag(button->root(), LV_OBJ_FLAG_HIDDEN);
             }
             lv_obj_remove_event_cb(button->root(), toggle_theme_cb);
-            lv_obj_remove_event_cb(button->root(), refresh_devices_cb);
+            lv_obj_remove_event_cb(button->root(), toggle_keys_source_cb);
             lv_obj_remove_event_cb(button->root(), begin_scan_cb);
             lv_obj_remove_event_cb(button->root(), open_selected_cb);
+            lv_obj_remove_event_cb(button->root(), interrogate_card_cb);
             lv_obj_remove_event_cb(button->root(), go_back_cb);
             lv_obj_remove_event_cb(button->root(), request_quit_cb);
             if (icons[i].click_cb) {
@@ -261,10 +275,10 @@ void NavBar::toggle_theme_cb(lv_event_t* event) {
     }
 }
 
-void NavBar::refresh_devices_cb(lv_event_t* event) {
+void NavBar::toggle_keys_source_cb(lv_event_t* event) {
     auto* view_model = static_cast<viewmodel::BaseViewModel*>(lv_event_get_user_data(event));
     if (view_model) {
-        view_model->refresh_devices();
+        view_model->toggle_keys_source();
     }
 }
 
@@ -279,6 +293,13 @@ void NavBar::open_selected_cb(lv_event_t* event) {
     auto* view_model = static_cast<viewmodel::BaseViewModel*>(lv_event_get_user_data(event));
     if (view_model) {
         view_model->open_selected_device();
+    }
+}
+
+void NavBar::interrogate_card_cb(lv_event_t* event) {
+    auto* view_model = static_cast<viewmodel::BaseViewModel*>(lv_event_get_user_data(event));
+    if (view_model) {
+        view_model->interrogate_card();
     }
 }
 

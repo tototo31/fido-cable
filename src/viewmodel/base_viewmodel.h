@@ -38,6 +38,8 @@ public:
     lv_subject_t* scan_status_subject();
     lv_subject_t* session_status_subject();
     lv_subject_t* pcsc_status_subject();
+    lv_subject_t* show_pcsc_subject();
+    lv_subject_t* pcsc_available_subject();
     lv_subject_t* quit_requested_subject();
     lv_subject_t* selected_index_subject();
 
@@ -53,6 +55,10 @@ public:
     void go_back();
 
     void refresh_devices();
+    void toggle_keys_source();
+    void interrogate_card();
+    bool pcsc_available() const { return pcsc_available_; }
+    bool showing_pcsc() const { return show_pcsc_; }
     void select_next_device();
     void select_prev_device();
     void open_selected_device();
@@ -76,7 +82,10 @@ private:
     void publish_devices();
     void publish_detail();
     void publish_pcsc_if_changed();
+    void apply_card_note(const platform::PcscInterrogation& result);
     void on_cable_status(fido::CableState state, const std::string& status);
+    static void on_pcsc_interrogation(const platform::PcscInterrogation& result, void* user);
+    static void deliver_pcsc_interrogation_async(void* user_data);
     static void deliver_cable_status_async(void* user_data);
     static void device_poll_timer_cb(lv_timer_t* timer);
     static std::string devices_fingerprint(const std::vector<fido::HidDeviceInfo>& devices);
@@ -87,10 +96,19 @@ private:
     fido::CableState pending_cable_state_{fido::CableState::Idle};
     std::string pending_cable_status_;
     std::atomic<bool> cable_status_pending_{false};
+    std::mutex pcsc_result_mutex_;
+    platform::PcscInterrogation pending_pcsc_interrogation_{};
+    bool pcsc_interrogation_pending_{false};
     lv_timer_t* device_poll_timer_{nullptr};
     std::string devices_fingerprint_;
     platform::PcscMonitor pcsc_monitor_;
     std::string pcsc_fingerprint_;
+    std::string card_note_;
+    std::string card_note_reader_;
+    bool card_note_tied_{false};
+    bool pcsc_text_dirty_{false};
+    bool pcsc_available_{false};
+    bool show_pcsc_{false};
 
     reactive::StringSubject<32> title_subject_;
     reactive::BoolSubject dark_mode_subject_;
@@ -100,7 +118,9 @@ private:
     reactive::StringSubject<256> detail_subject_;
     reactive::StringSubject<96> scan_status_subject_;
     reactive::StringSubject<128> session_status_subject_;
-    reactive::StringSubject<384> pcsc_status_subject_;
+    reactive::StringSubject<768> pcsc_status_subject_;
+    reactive::BoolSubject show_pcsc_subject_{false};
+    reactive::BoolSubject pcsc_available_subject_{false};
     reactive::BoolSubject quit_requested_subject_;
     reactive::IntSubject selected_index_subject_;
 };

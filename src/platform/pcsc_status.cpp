@@ -32,6 +32,14 @@ bool daemon_down(pcsc_long code) {
     return code == PCSC_E_NO_SERVICE || code == PCSC_E_SERVICE_STOPPED;
 }
 
+bool card_missing(pcsc_long code) {
+    return code == PCSC_E_NO_SMARTCARD || code == PCSC_W_REMOVED_CARD;
+}
+
+bool card_mute(pcsc_long code) {
+    return code == PCSC_W_UNRESPONSIVE_CARD || code == PCSC_W_UNPOWERED_CARD;
+}
+
 bool socket_present() {
     std::error_code ec;
     return std::filesystem::exists("/run/pcscd/pcscd.comm", ec);
@@ -70,14 +78,41 @@ PcscMonitor::PcscMonitor() {
 }
 
 PcscMonitor::~PcscMonitor() {
+    shutdown();
+}
+
+void PcscMonitor::shutdown() {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         stop_ = true;
+        interrogate_handler_ = nullptr;
+        interrogate_user_ = nullptr;
     }
     cv_.notify_all();
     if (thread_.joinable()) {
         thread_.join();
     }
+}
+
+void PcscMonitor::set_interrogate_handler(PcscInterrogateHandler handler, void* user) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    interrogate_handler_ = handler;
+    interrogate_user_ = user;
+}
+
+void PcscMonitor::request_interrogate() {
+#if USE_DESKTOP || !defined(HAVE_PCSCLITE) || !HAVE_PCSCLITE
+    return;
+#else
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (stop_) {
+            return;
+        }
+        interrogate_requested_ = true;
+    }
+    cv_.notify_all();
+#endif
 }
 
 PcscSnapshot PcscMonitor::snapshot() const {
@@ -112,9 +147,35 @@ void PcscMonitor::thread_main() {
             latest_ = std::move(snap);
         }
 
-        std::unique_lock<std::mutex> lock(mutex_);
-        if (cv_.wait_for(lock, std::chrono::seconds(1), [this] { return stop_; })) {
-            break;
+        bool want_interrogate = false;
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            cv_.wait_for(lock, std::chrono::seconds(1), [this] {
+                return stop_ || interrogate_requested_;
+            });
+            if (stop_) {
+                break;
+            }
+            want_interrogate = interrogate_requested_;
+            interrogate_requested_ = false;
+        }
+        if (!want_interrogate) {
+            continue;
+        }
+
+        PcscInterrogation result = interrogate_present_card();
+        PcscInterrogateHandler handler = nullptr;
+        void* user = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (stop_) {
+                break;
+            }
+            handler = interrogate_handler_;
+            user = interrogate_user_;
+        }
+        if (handler) {
+            handler(result, user);
         }
     }
     release_context();
@@ -251,6 +312,117 @@ PcscSnapshot PcscMonitor::query_once() {
     snap.availability = PcscAvailability::Unsupported;
     snap.detail = "unavailable";
     return snap;
+#endif
+}
+
+PcscInterrogation PcscMonitor::interrogate_present_card() {
+    PcscInterrogation out;
+#if !USE_DESKTOP && defined(HAVE_PCSCLITE) && HAVE_PCSCLITE
+    const PcscSnapshot snap = query_once();
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!stop_) {
+            latest_ = snap;
+        }
+    }
+    if (snap.availability != PcscAvailability::Ready) {
+        out.status = PcscInterrogation::Status::Error;
+        out.detail = snap.detail.empty() ? "not ready" : snap.detail;
+        return out;
+    }
+
+    const PcscReader* chosen = nullptr;
+    bool mute = false;
+    for (const PcscReader& reader : snap.readers) {
+        if (reader.state == PcscCardState::Present) {
+            chosen = &reader;
+            break;
+        }
+        if (reader.state == PcscCardState::Mute) {
+            mute = true;
+        }
+    }
+    if (!chosen) {
+        out.status = PcscInterrogation::Status::NoCard;
+        out.detail = mute ? "card mute" : "no card";
+        return out;
+    }
+    out.reader = chosen->name;
+
+    if (!pcsc_context_open_) {
+        out.status = PcscInterrogation::Status::Error;
+        out.detail = "no context";
+        return out;
+    }
+
+    pcsc_handle card = 0;
+    pcsc_dword protocol = 0;
+    const pcsc_long connect_rc = SCardConnect(static_cast<pcsc_context>(pcsc_context_),
+                                              chosen->name.c_str(),
+                                              PCSC_SHARE_SHARED,
+                                              PCSC_PROTOCOL_T0 | PCSC_PROTOCOL_T1,
+                                              &card,
+                                              &protocol);
+    if (daemon_down(connect_rc)) {
+        release_context();
+        out.status = PcscInterrogation::Status::Error;
+        out.detail = "no service";
+        return out;
+    }
+    if (card_missing(connect_rc)) {
+        out.status = PcscInterrogation::Status::NoCard;
+        out.detail = "no card";
+        return out;
+    }
+    if (card_mute(connect_rc)) {
+        out.status = PcscInterrogation::Status::NoCard;
+        out.detail = "card mute";
+        return out;
+    }
+    if (connect_rc == PCSC_E_SHARING_VIOLATION) {
+        out.status = PcscInterrogation::Status::Busy;
+        out.detail = "busy";
+        return out;
+    }
+    if (connect_rc != PCSC_S_SUCCESS || card == 0) {
+        out.status = PcscInterrogation::Status::Error;
+        out.detail = connect_rc == PCSC_E_PROTO_MISMATCH ? "no T=0/T=1" : code_text(connect_rc);
+        return out;
+    }
+
+    unsigned char atr[PCSC_MAX_ATR_SIZE] = {};
+    pcsc_dword atr_len = PCSC_MAX_ATR_SIZE;
+    char reader_name[256] = {};
+    pcsc_dword reader_len = sizeof(reader_name);
+    pcsc_dword state = 0;
+    pcsc_dword active_protocol = 0;
+    const pcsc_long status_rc = SCardStatus(card,
+                                            reader_name,
+                                            &reader_len,
+                                            &state,
+                                            &active_protocol,
+                                            atr,
+                                            &atr_len);
+    (void)state;
+    SCardDisconnect(card, PCSC_LEAVE_CARD);
+    if (status_rc != PCSC_S_SUCCESS) {
+        out.status = PcscInterrogation::Status::Error;
+        out.detail = code_text(status_rc);
+        out.protocol = static_cast<int>(protocol);
+        return out;
+    }
+
+    if (atr_len > PCSC_MAX_ATR_SIZE) {
+        atr_len = PCSC_MAX_ATR_SIZE;
+    }
+    out.status = PcscInterrogation::Status::Ok;
+    out.protocol = static_cast<int>(active_protocol != 0 ? active_protocol : protocol);
+    out.atr.assign(atr, atr + atr_len);
+    return out;
+#else
+    out.status = PcscInterrogation::Status::Unsupported;
+    out.detail = "unavailable";
+    return out;
 #endif
 }
 

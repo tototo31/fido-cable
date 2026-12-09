@@ -33,9 +33,10 @@ private:
     void update_shortcut_hints();
 
     static void toggle_theme_cb(lv_event_t* event);
-    static void refresh_devices_cb(lv_event_t* event);
+    static void toggle_keys_source_cb(lv_event_t* event);
     static void begin_scan_cb(lv_event_t* event);
     static void open_selected_cb(lv_event_t* event);
+    static void interrogate_card_cb(lv_event_t* event);
     static void go_back_cb(lv_event_t* event);
     static void request_quit_cb(lv_event_t* event);
     static void update_icons_cb(lv_observer_t* observer, lv_subject_t* subject);
@@ -50,6 +51,8 @@ private:
     lv_obj_t* shortcut_bar_{nullptr};
     lv_observer_t* page_observer_{nullptr};
     lv_observer_t* theme_observer_{nullptr};
+    lv_observer_t* pcsc_observer_{nullptr};
+    lv_observer_t* source_observer_{nullptr};
 };
 
 } // namespace view::widgets

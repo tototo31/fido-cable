@@ -53,7 +53,7 @@ MVVM layout matches the Cardputer Zero Template (`src/app`, `model`, `viewmodel`
 
 Screens:
 
-- **Keys**: list hidraw FIDO devices (mock key on desktop) and PC/SC reader status.
+- **Keys**: list hidraw FIDO devices (mock key on desktop). When PC/SC is up, key `5` switches that list with the CCID reader list. On the reader list, key `8` reads the first card's ATR and protocol.
 - **Key Info**: CTAPHID getInfo details.
 - **Scan QR**: camera preview + FIDO URI decode.
 - **Hybrid**: session status; Enter proxies getInfo through the USB key.
@@ -62,7 +62,7 @@ Screens:
 
 - Enable USB host (`extport_usb`) before plugging in a security key.
 - Device builds list only real hidraw FIDO keys. The desktop mock key is not shown.
-- The Keys screen shows PC/SC status under the FIDO list. Reader names appear when `pcscd` and a CCID driver such as `libccid` are running. A missing daemon is shown as `PC/SC daemon down`. Desktop builds show `PC/SC unavailable`.
+- When `pcscd` is running, the Keys screen's second button (key `5`) toggles between the hidraw FIDO list and the PC/SC reader list. On that reader list, key `8` connects to the first inserted card and shows its ATR and T=0 or T=1 protocol. Reader lines appear when a CCID driver such as `libccid` has a reader. The button stays empty while the daemon is down. Desktop builds never offer the toggle.
 - `/dev/hidraw*` may require `udev` rules or membership in a group that can open hidraw.
 - Live BlueZ advertisement + Noise/WSS tunnel completion is scaffolded in `src/fido/cable_session.*`; desktop/mock mode exercises the CTAP proxy path end-to-end.
 
