@@ -38,8 +38,12 @@ public:
     lv_subject_t* scan_status_subject();
     lv_subject_t* session_status_subject();
     lv_subject_t* pcsc_status_subject();
+    lv_subject_t* card_detail_subject();
+    lv_subject_t* card_scroll_subject();
     lv_subject_t* show_pcsc_subject();
     lv_subject_t* pcsc_available_subject();
+    lv_subject_t* hidraw_present_subject();
+    lv_subject_t* pcsc_reader_present_subject();
     lv_subject_t* quit_requested_subject();
     lv_subject_t* selected_index_subject();
 
@@ -52,12 +56,16 @@ public:
     void show_key_detail_page();
     void show_scan_page();
     void show_session_page();
+    void show_card_page();
     void go_back();
 
     void refresh_devices();
     void toggle_keys_source();
     void interrogate_card();
+    void scroll_card(int direction);
     bool pcsc_available() const { return pcsc_available_; }
+    bool hidraw_present() const { return hidraw_present_; }
+    bool pcsc_reader_present() const { return pcsc_reader_present_; }
     bool showing_pcsc() const { return show_pcsc_; }
     void select_next_device();
     void select_prev_device();
@@ -82,7 +90,9 @@ private:
     void publish_devices();
     void publish_detail();
     void publish_pcsc_if_changed();
-    void apply_card_note(const platform::PcscInterrogation& result);
+    void publish_hidraw_presence();
+    void publish_reader_presence(bool present);
+    void apply_card_detail(const platform::PcscInterrogation& result);
     void on_cable_status(fido::CableState state, const std::string& status);
     static void on_pcsc_interrogation(const platform::PcscInterrogation& result, void* user);
     static void deliver_pcsc_interrogation_async(void* user_data);
@@ -103,11 +113,9 @@ private:
     std::string devices_fingerprint_;
     platform::PcscMonitor pcsc_monitor_;
     std::string pcsc_fingerprint_;
-    std::string card_note_;
-    std::string card_note_reader_;
-    bool card_note_tied_{false};
-    bool pcsc_text_dirty_{false};
     bool pcsc_available_{false};
+    bool hidraw_present_{false};
+    bool pcsc_reader_present_{false};
     bool show_pcsc_{false};
 
     reactive::StringSubject<32> title_subject_;
@@ -119,8 +127,12 @@ private:
     reactive::StringSubject<96> scan_status_subject_;
     reactive::StringSubject<128> session_status_subject_;
     reactive::StringSubject<768> pcsc_status_subject_;
+    reactive::StringSubject<1024> card_detail_subject_;
+    reactive::IntSubject card_scroll_subject_{0};
     reactive::BoolSubject show_pcsc_subject_{false};
     reactive::BoolSubject pcsc_available_subject_{false};
+    reactive::BoolSubject hidraw_present_subject_{false};
+    reactive::BoolSubject pcsc_reader_present_subject_{false};
     reactive::BoolSubject quit_requested_subject_;
     reactive::IntSubject selected_index_subject_;
 };

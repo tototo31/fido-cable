@@ -156,6 +156,26 @@ bool HelpPopup::visible() const {
 }
 
 void HelpPopup::update_rows(model::AppPage page) {
+    if (page == model::AppPage::Card) {
+        constexpr std::array<HelpRow, 3> kCardRows = {{
+            {"ESC", "Back to readers"},
+            {"F/X", "Scroll"},
+            {"R / ENTER", "Read again"},
+        }};
+        lv_label_set_text(page_badge_, "CARD");
+        for (std::size_t i = 0; i < rows_.size(); ++i) {
+            const bool row_visible = i < kCardRows.size();
+            if (!row_visible) {
+                lv_obj_add_flag(rows_[i].row, LV_OBJ_FLAG_HIDDEN);
+                continue;
+            }
+            lv_obj_remove_flag(rows_[i].row, LV_OBJ_FLAG_HIDDEN);
+            lv_label_set_text(rows_[i].key, kCardRows[i].key);
+            lv_label_set_text(rows_[i].action, kCardRows[i].action);
+        }
+        return;
+    }
+
     const bool home = page == model::AppPage::Keys;
     lv_label_set_text(page_badge_, home ? "KEYS" : "FLOW");
     for (std::size_t i = 0; i < rows_.size(); ++i) {

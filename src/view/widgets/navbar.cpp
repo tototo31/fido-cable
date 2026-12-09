@@ -55,6 +55,14 @@ NavBar::~NavBar() {
         lv_observer_remove(source_observer_);
         source_observer_ = nullptr;
     }
+    if (hidraw_observer_) {
+        lv_observer_remove(hidraw_observer_);
+        hidraw_observer_ = nullptr;
+    }
+    if (reader_observer_) {
+        lv_observer_remove(reader_observer_);
+        reader_observer_ = nullptr;
+    }
 }
 
 void NavBar::build() {
@@ -79,6 +87,8 @@ void NavBar::build() {
     theme_observer_ = reactive::observe_obj(core_obj_, view_model_.dark_mode_subject(), update_icons_cb, this);
     pcsc_observer_ = reactive::observe_obj(core_obj_, view_model_.pcsc_available_subject(), update_icons_cb, this);
     source_observer_ = reactive::observe_obj(core_obj_, view_model_.show_pcsc_subject(), update_icons_cb, this);
+    hidraw_observer_ = reactive::observe_obj(core_obj_, view_model_.hidraw_present_subject(), update_icons_cb, this);
+    reader_observer_ = reactive::observe_obj(core_obj_, view_model_.pcsc_reader_present_subject(), update_icons_cb, this);
     update_icon_buttons();
 }
 
@@ -212,6 +222,16 @@ void NavBar::update_icon_buttons() {
             } else {
                 button->set_enabled(false);
             }
+            if (i == 1) {
+                const bool hardware_present = view_model_.showing_pcsc() ? view_model_.hidraw_present()
+                                                                         : view_model_.pcsc_reader_present();
+                if (is_home && pcsc_available && hardware_present) {
+                    button->set_colors(lv_color_hex(view::color::light::kSuccess),
+                                       lv_color_hex(view::color::dark::kSuccess));
+                } else {
+                    button->set_colors(view::palette(false).text, view::palette(true).text);
+                }
+            }
         }
     }
 }
@@ -243,6 +263,13 @@ void NavBar::update_shortcut_hints() {
             {"ESC", "Back"},
             {"", ""},
             {"", ""},
+        }};
+        break;
+    case model::AppPage::Card:
+        shortcuts = {{
+            {"ESC", "Back"},
+            {"F/X", "Scroll"},
+            {"R", "Retry"},
         }};
         break;
     case model::AppPage::Keys:

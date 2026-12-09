@@ -53,6 +53,8 @@ private:
     lv_observer_t* theme_observer_{nullptr};
     lv_observer_t* pcsc_observer_{nullptr};
     lv_observer_t* source_observer_{nullptr};
+    lv_observer_t* hidraw_observer_{nullptr};
+    lv_observer_t* reader_observer_{nullptr};
 };
 
 } // namespace view::widgets

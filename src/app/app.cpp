@@ -211,6 +211,22 @@ private:
                     view_model_.probe_selected_device();
                     return true;
                 }
+            } else if (page == model::AppPage::Card) {
+                if (key == LV_KEY_UP || key == LV_KEY_LEFT || key == 'f' || key == 'F' ||
+                    key == 'z' || key == 'Z') {
+                    view_model_.scroll_card(-1);
+                    return true;
+                }
+                if (key == LV_KEY_DOWN || key == LV_KEY_RIGHT || key == 'x' || key == 'X' ||
+                    key == 'c' || key == 'C') {
+                    view_model_.scroll_card(1);
+                    return true;
+                }
+                if (key == 'r' || key == 'R' || key == LV_KEY_ENTER || key == '\r' ||
+                    key == '\n') {
+                    view_model_.interrogate_card();
+                    return true;
+                }
             }
         }
 

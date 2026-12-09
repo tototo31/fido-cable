@@ -18,6 +18,7 @@ enum class AppPage {
     KeyDetail = 1,
     Scan = 2,
     Session = 3,
+    Card = 4,
 };
 
 class BaseModel {

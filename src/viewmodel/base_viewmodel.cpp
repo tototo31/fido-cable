@@ -68,21 +68,31 @@ const char* protocol_label(int protocol) {
     }
 }
 
+std::string flatten_name(std::string name) {
+    for (char& ch : name) {
+        if (ch == '\n' || ch == '\r') {
+            ch = ' ';
+        }
+    }
+    return name;
+}
+
 std::string format_atr_block(const std::vector<uint8_t>& atr) {
     if (atr.empty()) {
         return "ATR (none)";
     }
-    std::string text = "ATR";
+    std::ostringstream oss;
+    oss << "ATR " << atr.size() << (atr.size() == 1 ? " byte" : " bytes");
     char byte[4];
     for (size_t i = 0; i < atr.size(); ++i) {
-        text.push_back(i % 11 == 0 ? '\n' : ' ');
+        oss << (i % 8 == 0 ? '\n' : ' ');
         std::snprintf(byte, sizeof(byte), "%02X", atr[i]);
-        text += byte;
+        oss << byte;
     }
-    return text;
+    return oss.str();
 }
 
-std::string format_card_note(const platform::PcscInterrogation& result) {
+std::string format_card_detail(const platform::PcscInterrogation& result) {
     switch (result.status) {
     case platform::PcscInterrogation::Status::NoCard:
         return result.detail == "card mute" ? "Card mute" : "No card";
@@ -91,60 +101,48 @@ std::string format_card_note(const platform::PcscInterrogation& result) {
     case platform::PcscInterrogation::Status::Unsupported:
         return "PC/SC unavailable";
     case platform::PcscInterrogation::Status::Error:
-        return result.detail.empty() ? "Read failed" : "Read failed " + result.detail;
+        return result.detail.empty() ? "Read failed" : "Read failed\n" + result.detail;
     case platform::PcscInterrogation::Status::Ok:
         break;
     }
     std::ostringstream oss;
-    oss << format_atr_block(result.atr) << '\n' << protocol_label(result.protocol);
     if (!result.reader.empty()) {
-        oss << "  " << one_line_name(result.reader);
+        oss << flatten_name(result.reader) << '\n';
     }
-    return oss.str();
-}
-
-std::string format_pcsc_status(const platform::PcscSnapshot& snap, const std::string& note) {
-    std::string text;
-    switch (snap.availability) {
-    case platform::PcscAvailability::Unsupported:
-        text = "PC/SC unavailable";
-        break;
-    case platform::PcscAvailability::DaemonDown:
-        text = "PC/SC daemon down";
-        break;
-    case platform::PcscAvailability::Error:
-        text = "PC/SC error";
-        break;
-    case platform::PcscAvailability::Ready:
-        if (snap.readers.empty()) {
-            text = "PC/SC no readers";
-            break;
-        }
-        {
-            std::ostringstream oss;
-            oss << "PC/SC";
-            const bool tall_note = note.find('\n') != std::string::npos;
-            const size_t cap = tall_note ? 2 : 4;
-            const size_t shown = std::min(snap.readers.size(), cap);
-            for (size_t i = 0; i < shown; ++i) {
-                oss << '\n' << card_state_label(snap.readers[i].state) << "  " << one_line_name(snap.readers[i].name);
-            }
-            if (snap.readers.size() > shown) {
-                oss << "\n+" << (snap.readers.size() - shown);
-            }
-            text = oss.str();
-        }
-        break;
-    }
-    if (!note.empty()) {
-        text.push_back('\n');
-        text += note;
-    }
-    constexpr size_t kMax = 740;
+    oss << protocol_label(result.protocol) << '\n' << format_atr_block(result.atr);
+    std::string text = oss.str();
+    constexpr size_t kMax = 1000;
     if (text.size() > kMax) {
         text.resize(kMax);
     }
     return text;
+}
+
+std::string format_pcsc_status(const platform::PcscSnapshot& snap) {
+    switch (snap.availability) {
+    case platform::PcscAvailability::Unsupported:
+        return "PC/SC unavailable";
+    case platform::PcscAvailability::DaemonDown:
+        return "PC/SC daemon down";
+    case platform::PcscAvailability::Error:
+        return "PC/SC error";
+    case platform::PcscAvailability::Ready:
+        break;
+    }
+    if (snap.readers.empty()) {
+        return "PC/SC no readers";
+    }
+
+    std::ostringstream oss;
+    oss << "PC/SC";
+    const size_t shown = std::min<size_t>(snap.readers.size(), 5);
+    for (size_t i = 0; i < shown; ++i) {
+        oss << '\n' << card_state_label(snap.readers[i].state) << "  " << one_line_name(snap.readers[i].name);
+    }
+    if (snap.readers.size() > shown) {
+        oss << "\n+" << (snap.readers.size() - shown);
+    }
+    return oss.str();
 }
 
 std::string pcsc_fingerprint(const platform::PcscSnapshot& snap) {
@@ -169,6 +167,7 @@ BaseViewModel::BaseViewModel()
       scan_status_subject_("Point at browser QR"),
       session_status_subject_("Idle"),
       pcsc_status_subject_(""),
+      card_detail_subject_(""),
       quit_requested_subject_(false),
       selected_index_subject_(0) {
 #if USE_DESKTOP
@@ -301,12 +300,28 @@ lv_subject_t* BaseViewModel::pcsc_status_subject() {
     return pcsc_status_subject_.native();
 }
 
+lv_subject_t* BaseViewModel::card_detail_subject() {
+    return card_detail_subject_.native();
+}
+
+lv_subject_t* BaseViewModel::card_scroll_subject() {
+    return card_scroll_subject_.native();
+}
+
 lv_subject_t* BaseViewModel::show_pcsc_subject() {
     return show_pcsc_subject_.native();
 }
 
 lv_subject_t* BaseViewModel::pcsc_available_subject() {
     return pcsc_available_subject_.native();
+}
+
+lv_subject_t* BaseViewModel::hidraw_present_subject() {
+    return hidraw_present_subject_.native();
+}
+
+lv_subject_t* BaseViewModel::pcsc_reader_present_subject() {
+    return pcsc_reader_present_subject_.native();
 }
 
 lv_subject_t* BaseViewModel::quit_requested_subject() {
@@ -356,11 +371,17 @@ void BaseViewModel::show_session_page() {
     publish_all();
 }
 
+void BaseViewModel::show_card_page() {
+    model_.set_current_page(model::AppPage::Card);
+    publish_all();
+}
+
 void BaseViewModel::go_back() {
     switch (model_.current_page()) {
     case model::AppPage::KeyDetail:
     case model::AppPage::Scan:
     case model::AppPage::Session:
+    case model::AppPage::Card:
         show_keys_page();
         break;
     case model::AppPage::Keys:
@@ -467,15 +488,22 @@ void BaseViewModel::toggle_keys_source() {
 }
 
 void BaseViewModel::interrogate_card() {
-    if (!show_pcsc_ || !pcsc_available_) {
+    const bool on_card = model_.current_page() == model::AppPage::Card;
+    if (!pcsc_available_ || (!show_pcsc_ && !on_card)) {
         return;
     }
-    card_note_ = "Reading card...";
-    card_note_reader_.clear();
-    card_note_tied_ = false;
-    pcsc_text_dirty_ = true;
-    publish_pcsc_if_changed();
+    card_detail_subject_.set("Reading card...");
+    if (!on_card) {
+        show_card_page();
+    }
     pcsc_monitor_.request_interrogate();
+}
+
+void BaseViewModel::scroll_card(int direction) {
+    if (model_.current_page() != model::AppPage::Card || direction == 0) {
+        return;
+    }
+    card_scroll_subject_.set(card_scroll_subject_.value() + (direction > 0 ? 1 : -1));
 }
 
 void BaseViewModel::on_pcsc_interrogation(const platform::PcscInterrogation& result, void* user) {
@@ -499,11 +527,8 @@ void BaseViewModel::deliver_pcsc_interrogation_async(void* user_data) {
     self->publish_pcsc_if_changed();
 }
 
-void BaseViewModel::apply_card_note(const platform::PcscInterrogation& result) {
-    card_note_ = format_card_note(result);
-    card_note_tied_ = result.status == platform::PcscInterrogation::Status::Ok && !result.reader.empty();
-    card_note_reader_ = card_note_tied_ ? result.reader : std::string();
-    pcsc_text_dirty_ = true;
+void BaseViewModel::apply_card_detail(const platform::PcscInterrogation& result) {
+    card_detail_subject_.set(format_card_detail(result).c_str());
 }
 
 void BaseViewModel::begin_scan() {
@@ -582,39 +607,26 @@ void BaseViewModel::on_cable_status(fido::CableState state, const std::string& s
 }
 
 void BaseViewModel::publish_pcsc_if_changed() {
+    platform::PcscInterrogation result;
+    bool have_result = false;
     {
         std::lock_guard lock(pcsc_result_mutex_);
         if (pcsc_interrogation_pending_) {
             pcsc_interrogation_pending_ = false;
-            const platform::PcscInterrogation result = pending_pcsc_interrogation_;
-            apply_card_note(result);
+            result = pending_pcsc_interrogation_;
+            have_result = true;
         }
+    }
+    if (have_result) {
+        apply_card_detail(result);
     }
     const platform::PcscSnapshot snap = pcsc_monitor_.snapshot();
-    if (card_note_tied_) {
-        bool present = false;
-        if (snap.availability == platform::PcscAvailability::Ready) {
-            for (const auto& reader : snap.readers) {
-                if (reader.name == card_note_reader_ && reader.state == platform::PcscCardState::Present) {
-                    present = true;
-                    break;
-                }
-            }
-        }
-        if (!present) {
-            card_note_.clear();
-            card_note_reader_.clear();
-            card_note_tied_ = false;
-            pcsc_text_dirty_ = true;
-        }
-    }
     const std::string fingerprint = pcsc_fingerprint(snap);
-    if (fingerprint == pcsc_fingerprint_ && !pcsc_text_dirty_) {
+    if (fingerprint == pcsc_fingerprint_) {
         return;
     }
     pcsc_fingerprint_ = fingerprint;
-    pcsc_text_dirty_ = false;
-    pcsc_status_subject_.set(format_pcsc_status(snap, card_note_).c_str());
+    pcsc_status_subject_.set(format_pcsc_status(snap).c_str());
     const bool available = snap.availability == platform::PcscAvailability::Ready;
     if (available != pcsc_available_) {
         pcsc_available_ = available;
@@ -624,6 +636,7 @@ void BaseViewModel::publish_pcsc_if_changed() {
             show_pcsc_subject_.set(false);
         }
     }
+    publish_reader_presence(available && !snap.readers.empty());
 }
 
 void BaseViewModel::publish_devices() {
@@ -658,6 +671,30 @@ void BaseViewModel::publish_devices() {
     }
     device_list_subject_.set(oss.str().c_str());
     selected_index_subject_.set(model_.selected_device_index());
+    publish_hidraw_presence();
+}
+
+void BaseViewModel::publish_hidraw_presence() {
+    bool present = false;
+    for (const auto& device : model_.devices()) {
+        if (!device.mock) {
+            present = true;
+            break;
+        }
+    }
+    if (present == hidraw_present_) {
+        return;
+    }
+    hidraw_present_ = present;
+    hidraw_present_subject_.set(present);
+}
+
+void BaseViewModel::publish_reader_presence(bool present) {
+    if (present == pcsc_reader_present_) {
+        return;
+    }
+    pcsc_reader_present_ = present;
+    pcsc_reader_present_subject_.set(present);
 }
 
 void BaseViewModel::publish_detail() {

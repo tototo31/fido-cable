@@ -6,6 +6,7 @@
 
 #include "screen_manager.h"
 
+#include "card_screen.h"
 #include "key_detail_screen.h"
 #include "keys_screen.h"
 #include "scan_screen.h"
@@ -79,6 +80,12 @@ void ScreenManager::show_session_screen() {
     has_loaded_page_ = true;
 }
 
+void ScreenManager::show_card_screen() {
+    load_screen(std::make_unique<screen::CardScreen>(view_model_, assets_));
+    loaded_page_ = model::AppPage::Card;
+    has_loaded_page_ = true;
+}
+
 void ScreenManager::request_page(model::AppPage page) {
     requested_page_ = page;
 
@@ -105,6 +112,9 @@ void ScreenManager::flush_requested_page() {
         break;
     case model::AppPage::Session:
         show_session_screen();
+        break;
+    case model::AppPage::Card:
+        show_card_screen();
         break;
     case model::AppPage::Keys:
     default:

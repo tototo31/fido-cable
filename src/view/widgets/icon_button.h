@@ -33,6 +33,7 @@ public:
     void build() override;
     void set_text(const char* text);
     void set_font(const lv_font_t* font);
+    void set_colors(lv_color_t light_color, lv_color_t dark_color);
     void set_enabled(bool enabled);
 
 private:

@@ -18,6 +18,8 @@ const char* BaseModel::app_title() const {
         return "Scan QR";
     case AppPage::Session:
         return "Hybrid";
+    case AppPage::Card:
+        return "Card";
     }
     return "FIDO Scanner";
 }

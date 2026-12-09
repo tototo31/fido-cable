@@ -99,6 +99,12 @@ void IconButton::set_font(const lv_font_t* font) {
     }
 }
 
+void IconButton::set_colors(lv_color_t light_color, lv_color_t dark_color) {
+    light_color_ = light_color;
+    dark_color_ = dark_color;
+    apply_theme(view_model_.is_dark_mode());
+}
+
 void IconButton::set_enabled(bool enabled) {
     enabled_ = enabled;
     if (!core_obj_) {
