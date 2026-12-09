@@ -388,9 +388,22 @@ void BaseViewModel::publish_devices() {
             if (i) {
                 oss << "\n";
             }
-            oss << (static_cast<int>(i) == model_.selected_device_index() ? ">" : " ")
-                << devices[i].product;
-            if (devices[i].mock) {
+            const auto& device = devices[i];
+            const bool selected = static_cast<int>(i) == model_.selected_device_index();
+            oss << (selected ? ">" : " ");
+            if (!device.manufacturer.empty() &&
+                device.product.find(device.manufacturer) == std::string::npos) {
+                oss << device.manufacturer << " ";
+            }
+            oss << device.product;
+            char ids[32];
+            std::snprintf(ids,
+                          sizeof(ids),
+                          "%04x:%04x",
+                          device.vendor_id,
+                          device.product_id);
+            oss << " " << ids;
+            if (device.mock) {
                 oss << " [mock]";
             }
         }
@@ -403,9 +416,15 @@ void BaseViewModel::publish_detail() {
     std::ostringstream oss;
     if (const auto* device = model_.selected_device()) {
         oss << device->product << "\n";
+        if (!device->manufacturer.empty()) {
+            oss << device->manufacturer << "\n";
+        }
         char ids[32];
         std::snprintf(ids, sizeof(ids), "%04x:%04x", device->vendor_id, device->product_id);
         oss << ids << "\n" << device->path << "\n";
+        if (!device->serial.empty()) {
+            oss << device->serial << "\n";
+        }
     }
     const auto& info = model_.get_info();
     if (!info.summary.empty()) {

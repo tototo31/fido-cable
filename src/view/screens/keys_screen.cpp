@@ -28,7 +28,7 @@ void KeysScreen::build_content(lv_obj_t* content) {
     reactive::bind_theme(list, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
 
     auto* hint = lv_label_create(content);
-    lv_label_set_text(hint, "Z/C=select  Enter=info  S=scan");
+    lv_label_set_text(hint, "F/X=select  Enter=info  S=scan");
     auto* hint_font = assets().load_standard_font(10, app::StandardFontWeight::Regular);
     lv_obj_set_style_text_font(hint, hint_font ? hint_font : &lv_font_montserrat_10, 0);
     lv_obj_align(hint, LV_ALIGN_BOTTOM_MID, 0, -2);

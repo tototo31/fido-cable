@@ -91,7 +91,7 @@ private:
     reactive::BoolSubject dark_mode_subject_;
     reactive::IntSubject current_page_subject_;
     reactive::StringSubject<96> status_subject_;
-    reactive::StringSubject<256> device_list_subject_;
+    reactive::StringSubject<512> device_list_subject_;
     reactive::StringSubject<256> detail_subject_;
     reactive::StringSubject<96> scan_status_subject_;
     reactive::StringSubject<128> session_status_subject_;

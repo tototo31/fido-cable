@@ -28,6 +28,7 @@ struct HidDeviceInfo {
     uint16_t product_id{0};
     std::string manufacturer;
     std::string product;
+    std::string serial;
     bool mock{false};
 };
 

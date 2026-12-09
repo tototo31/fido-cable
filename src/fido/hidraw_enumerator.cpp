@@ -4,6 +4,8 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <string>
+#include <vector>
 
 namespace fido {
 namespace {
@@ -84,14 +86,38 @@ std::string read_trimmed(const fs::path& path) {
     while (!value.empty() && (value.back() == '\n' || value.back() == '\r' || value.back() == ' ')) {
         value.pop_back();
     }
+    while (!value.empty() && value.front() == ' ') {
+        value.erase(value.begin());
+    }
     return value;
+}
+
+std::string uevent_field(const fs::path& uevent_path, const char* key) {
+    std::ifstream in(uevent_path);
+    if (!in) {
+        return {};
+    }
+    const std::string prefix = std::string(key) + "=";
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.rfind(prefix, 0) != 0) {
+            continue;
+        }
+        std::string value = line.substr(prefix.size());
+        while (!value.empty() && (value.back() == '\n' || value.back() == '\r' || value.back() == ' ')) {
+            value.pop_back();
+        }
+        return value;
+    }
+    return {};
 }
 
 HidDeviceInfo device_from_hidraw(const fs::path& hidraw_sys) {
     HidDeviceInfo info;
     info.path = "/dev/" + hidraw_sys.filename().string();
 
-    const fs::path report_path = hidraw_sys / "device" / "report_descriptor";
+    const fs::path hid_link = hidraw_sys / "device";
+    const fs::path report_path = hid_link / "report_descriptor";
     std::ifstream report_in(report_path, std::ios::binary);
     if (!report_in) {
         return {};
@@ -102,22 +128,46 @@ HidDeviceInfo device_from_hidraw(const fs::path& hidraw_sys) {
         return {};
     }
 
-    fs::path usb = hidraw_sys / "device";
+    // Resolve the hidraw "device" symlink so parent walks reach the USB node.
+    // Walking /sys/class/hidraw/hidrawN/device/.. stays under hidraw/ otherwise.
     std::error_code ec;
-    for (int i = 0; i < 8; ++i) {
-        if (fs::exists(usb / "idVendor", ec)) {
-            info.vendor_id = read_hex_id(usb / "idVendor");
-            info.product_id = read_hex_id(usb / "idProduct");
-            info.manufacturer = read_trimmed(usb / "manufacturer");
-            info.product = read_trimmed(usb / "product");
-            break;
-        }
-        usb = usb.parent_path();
-        if (usb.empty() || usb == usb.root_path()) {
-            break;
-        }
+    fs::path hid_dev = fs::weakly_canonical(hid_link, ec);
+    if (ec || hid_dev.empty()) {
+        hid_dev = hid_link;
     }
 
+    const std::string hid_name = uevent_field(hid_dev / "uevent", "HID_NAME");
+    const std::string hid_uniq = uevent_field(hid_dev / "uevent", "HID_UNIQ");
+
+    fs::path node = hid_dev;
+    for (int i = 0; i < 10; ++i) {
+        if (fs::exists(node / "idVendor", ec)) {
+            info.vendor_id = read_hex_id(node / "idVendor");
+            info.product_id = read_hex_id(node / "idProduct");
+            info.manufacturer = read_trimmed(node / "manufacturer");
+            info.product = read_trimmed(node / "product");
+            info.serial = read_trimmed(node / "serial");
+            break;
+        }
+        const fs::path parent = node.parent_path();
+        if (parent.empty() || parent == node) {
+            break;
+        }
+        node = parent;
+    }
+
+    if (info.product.empty() && !hid_name.empty()) {
+        info.product = hid_name;
+    }
+    if (info.serial.empty() && !hid_uniq.empty()) {
+        info.serial = hid_uniq;
+    }
+    if (info.manufacturer.empty() && !hid_name.empty()) {
+        const auto space = hid_name.find(' ');
+        if (space != std::string::npos && space > 0) {
+            info.manufacturer = hid_name.substr(0, space);
+        }
+    }
     if (info.product.empty()) {
         info.product = "FIDO Key";
     }
