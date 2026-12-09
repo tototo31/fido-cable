@@ -11,6 +11,7 @@
 #include "hidraw_enumerator.h"
 #include "qr_parser.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <sstream>
 #include <vector>
@@ -20,6 +21,74 @@ namespace {
 
 int page_to_int(model::AppPage page) {
     return static_cast<int>(page);
+}
+
+const char* card_state_label(platform::PcscCardState state) {
+    switch (state) {
+    case platform::PcscCardState::Present:
+        return "card in";
+    case platform::PcscCardState::Mute:
+        return "mute";
+    case platform::PcscCardState::Offline:
+        return "offline";
+    case platform::PcscCardState::Empty:
+        return "empty";
+    }
+    return "empty";
+}
+
+std::string one_line_name(std::string name) {
+    for (char& ch : name) {
+        if (ch == '\n' || ch == '\r') {
+            ch = ' ';
+        }
+    }
+    constexpr size_t kMax = 36;
+    if (name.size() > kMax) {
+        name.resize(kMax);
+        if (kMax >= 3) {
+            name.replace(kMax - 3, 3, "...");
+        }
+    }
+    return name;
+}
+
+std::string format_pcsc_status(const platform::PcscSnapshot& snap) {
+    switch (snap.availability) {
+    case platform::PcscAvailability::Unsupported:
+        return "PC/SC unavailable";
+    case platform::PcscAvailability::DaemonDown:
+        return "PC/SC daemon down";
+    case platform::PcscAvailability::Error:
+        return "PC/SC error";
+    case platform::PcscAvailability::Ready:
+        break;
+    }
+    if (snap.readers.empty()) {
+        return "PC/SC no readers";
+    }
+
+    std::ostringstream oss;
+    const size_t shown = std::min<size_t>(snap.readers.size(), 2);
+    for (size_t i = 0; i < shown; ++i) {
+        if (i != 0) {
+            oss << '\n';
+        }
+        oss << card_state_label(snap.readers[i].state) << "  " << one_line_name(snap.readers[i].name);
+    }
+    if (snap.readers.size() > shown) {
+        oss << "\n+" << (snap.readers.size() - shown);
+    }
+    return oss.str();
+}
+
+std::string pcsc_fingerprint(const platform::PcscSnapshot& snap) {
+    std::ostringstream oss;
+    oss << static_cast<int>(snap.availability) << '|' << snap.detail << '|';
+    for (const auto& reader : snap.readers) {
+        oss << reader.name << '=' << static_cast<int>(reader.state) << ';';
+    }
+    return oss.str();
 }
 
 } // namespace
@@ -34,6 +103,7 @@ BaseViewModel::BaseViewModel()
       detail_subject_(""),
       scan_status_subject_("Point at browser QR"),
       session_status_subject_("Idle"),
+      pcsc_status_subject_(""),
       quit_requested_subject_(false),
       selected_index_subject_(0) {
 #if USE_DESKTOP
@@ -58,10 +128,12 @@ BaseViewModel::BaseViewModel()
         lv_async_call(deliver_cable_status_async, this);
     });
     refresh_devices();
+    publish_pcsc_if_changed();
     device_poll_timer_ = lv_timer_create(device_poll_timer_cb, 1000, this);
 }
 
 BaseViewModel::~BaseViewModel() {
+    // Drop the LVGL timer before PcscMonitor's destructor joins its worker.
     if (device_poll_timer_) {
         lv_timer_delete(device_poll_timer_);
         device_poll_timer_ = nullptr;
@@ -85,6 +157,7 @@ void BaseViewModel::device_poll_timer_cb(lv_timer_t* timer) {
     if (!self) {
         return;
     }
+    self->publish_pcsc_if_changed();
     // Skip while a live hybrid session owns the USB key / busy camera scan.
     if (self->model_.current_page() == model::AppPage::Session ||
         self->model_.current_page() == model::AppPage::Scan) {
@@ -152,6 +225,10 @@ lv_subject_t* BaseViewModel::scan_status_subject() {
 
 lv_subject_t* BaseViewModel::session_status_subject() {
     return session_status_subject_.native();
+}
+
+lv_subject_t* BaseViewModel::pcsc_status_subject() {
+    return pcsc_status_subject_.native();
 }
 
 lv_subject_t* BaseViewModel::quit_requested_subject() {
@@ -376,6 +453,16 @@ void BaseViewModel::on_cable_status(fido::CableState state, const std::string& s
     model_.set_cable_status(status);
     session_status_subject_.set(status.c_str());
     publish_all();
+}
+
+void BaseViewModel::publish_pcsc_if_changed() {
+    const platform::PcscSnapshot snap = pcsc_monitor_.snapshot();
+    const std::string fingerprint = pcsc_fingerprint(snap);
+    if (fingerprint == pcsc_fingerprint_) {
+        return;
+    }
+    pcsc_fingerprint_ = fingerprint;
+    pcsc_status_subject_.set(format_pcsc_status(snap).c_str());
 }
 
 void BaseViewModel::publish_devices() {

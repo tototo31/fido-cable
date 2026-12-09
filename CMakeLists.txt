@@ -457,7 +457,33 @@ target_link_libraries(${PROJECT_NAME}_platform
     PUBLIC
         lvgl
         quirc
+        Threads::Threads
 )
+
+set(APP_LINKED_PCSCLITE FALSE)
+
+# qr_decode.cpp includes zbar.h on every target. The host may only have the
+# runtime soname; the vendored arm64 header is still the C API.
+if(USE_DESKTOP)
+    find_path(ZBAR_HOST_INCLUDE NAMES zbar.h
+        PATHS "${CMAKE_CURRENT_SOURCE_DIR}/.cache/zbar-dev/root/usr/include"
+    )
+    if(CMAKE_LIBRARY_ARCHITECTURE AND EXISTS "/usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}/libzbar.so.0")
+        set(ZBAR_HOST_LIBRARY "/usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}/libzbar.so.0")
+    else()
+        find_library(ZBAR_HOST_LIBRARY NAMES zbar)
+    endif()
+    if(ZBAR_HOST_INCLUDE)
+        message(STATUS "Desktop zbar headers: ${ZBAR_HOST_INCLUDE}")
+        target_include_directories(${PROJECT_NAME}_platform PRIVATE "${ZBAR_HOST_INCLUDE}")
+    else()
+        message(STATUS "zbar.h not found; desktop QR decode will fail to compile")
+    endif()
+    if(ZBAR_HOST_LIBRARY)
+        message(STATUS "Desktop zbar library: ${ZBAR_HOST_LIBRARY}")
+        target_link_libraries(${PROJECT_NAME}_platform PUBLIC "${ZBAR_HOST_LIBRARY}")
+    endif()
+endif()
 
 if(NOT USE_DESKTOP)
     # Match Cardputer Zero runtime: libcamera 0.8 + IMX219 CSI.
@@ -500,6 +526,22 @@ if(NOT USE_DESKTOP)
             CM0::CameraBase
             CM0::ZBar
     )
+
+    set(_pcsclite "")
+    foreach(_hint IN LISTS CM0_LIBRARY_HINTS)
+        if(EXISTS "${_hint}/libpcsclite.so.1")
+            set(_pcsclite "${_hint}/libpcsclite.so.1")
+            break()
+        endif()
+    endforeach()
+    if(_pcsclite)
+        message(STATUS "Using libpcsclite: ${_pcsclite}")
+        target_compile_definitions(${PROJECT_NAME}_platform PRIVATE HAVE_PCSCLITE=1)
+        target_link_libraries(${PROJECT_NAME}_platform PUBLIC "${_pcsclite}")
+        set(APP_LINKED_PCSCLITE TRUE)
+    else()
+        message(STATUS "libpcsclite.so.1 not in sysroot; PC/SC status will report unsupported")
+    endif()
 endif()
 
 # ====================================================

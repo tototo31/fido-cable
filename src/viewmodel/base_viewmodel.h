@@ -8,6 +8,7 @@
 
 #include "base_model.h"
 #include "cable_session.h"
+#include "pcsc_status.h"
 #include "subjects.h"
 
 #include "lvgl.h"
@@ -36,6 +37,7 @@ public:
     lv_subject_t* detail_subject();
     lv_subject_t* scan_status_subject();
     lv_subject_t* session_status_subject();
+    lv_subject_t* pcsc_status_subject();
     lv_subject_t* quit_requested_subject();
     lv_subject_t* selected_index_subject();
 
@@ -73,6 +75,7 @@ private:
     void publish_all();
     void publish_devices();
     void publish_detail();
+    void publish_pcsc_if_changed();
     void on_cable_status(fido::CableState state, const std::string& status);
     static void deliver_cable_status_async(void* user_data);
     static void device_poll_timer_cb(lv_timer_t* timer);
@@ -86,6 +89,8 @@ private:
     std::atomic<bool> cable_status_pending_{false};
     lv_timer_t* device_poll_timer_{nullptr};
     std::string devices_fingerprint_;
+    platform::PcscMonitor pcsc_monitor_;
+    std::string pcsc_fingerprint_;
 
     reactive::StringSubject<32> title_subject_;
     reactive::BoolSubject dark_mode_subject_;
@@ -95,6 +100,7 @@ private:
     reactive::StringSubject<256> detail_subject_;
     reactive::StringSubject<96> scan_status_subject_;
     reactive::StringSubject<128> session_status_subject_;
+    reactive::StringSubject<384> pcsc_status_subject_;
     reactive::BoolSubject quit_requested_subject_;
     reactive::IntSubject selected_index_subject_;
 };
