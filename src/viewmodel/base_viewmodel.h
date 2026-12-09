@@ -12,7 +12,9 @@
 
 #include "lvgl.h"
 
+#include <atomic>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -78,9 +80,10 @@ private:
 
     model::BaseModel model_;
     std::unique_ptr<fido::CableSession> cable_;
+    std::mutex cable_status_mutex_;
     fido::CableState pending_cable_state_{fido::CableState::Idle};
     std::string pending_cable_status_;
-    bool cable_status_pending_{false};
+    std::atomic<bool> cable_status_pending_{false};
     lv_timer_t* device_poll_timer_{nullptr};
     std::string devices_fingerprint_;
 

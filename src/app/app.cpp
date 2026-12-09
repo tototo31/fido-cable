@@ -170,11 +170,14 @@ private:
         const auto page = view_model_.current_page();
         if (!long_pressed) {
             if (page == model::AppPage::Keys) {
-                if (key == LV_KEY_UP || key == LV_KEY_LEFT || key == 'z' || key == 'Z') {
+                // Cardputer printed arrows are F/Z/X/C; Fn+those emit LV arrow keys.
+                if (key == LV_KEY_UP || key == LV_KEY_LEFT || key == 'f' || key == 'F' ||
+                    key == 'z' || key == 'Z') {
                     view_model_.select_prev_device();
                     return true;
                 }
-                if (key == LV_KEY_DOWN || key == LV_KEY_RIGHT || key == 'c' || key == 'C') {
+                if (key == LV_KEY_DOWN || key == LV_KEY_RIGHT || key == 'x' || key == 'X' ||
+                    key == 'c' || key == 'C') {
                     view_model_.select_next_device();
                     return true;
                 }

@@ -251,7 +251,12 @@ std::string decode_quirc(const uint8_t* gray, int width, int height, int stride)
         quirc_code code{};
         quirc_data data{};
         quirc_extract(qr, i, &code);
-        if (quirc_decode(&code, &data) != QUIRC_SUCCESS) {
+        quirc_decode_error_t err = quirc_decode(&code, &data);
+        if (err == QUIRC_ERROR_DATA_ECC) {
+            quirc_flip(&code);
+            err = quirc_decode(&code, &data);
+        }
+        if (err != QUIRC_SUCCESS) {
             continue;
         }
         result.assign(reinterpret_cast<const char*>(data.payload),

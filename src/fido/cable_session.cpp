@@ -222,9 +222,18 @@ bool CableSession::handle_pin_key(uint32_t key) {
         return submit_pin_buffer();
     }
     if (key == kKeyEsc) {
-        clear_pin_buffer();
-        refresh_pin_status();
-        return true;
+        // Non-empty PIN: clear digits only. Empty PIN: let ESC cancel the session.
+        bool had_digits = false;
+        {
+            std::lock_guard lock(mutex_);
+            had_digits = !pin_buffer_.empty();
+        }
+        if (had_digits) {
+            clear_pin_buffer();
+            refresh_pin_status();
+            return true;
+        }
+        return false;
     }
     if (key == kKeyBackspace || key == kKeyDel) {
         {
@@ -252,14 +261,24 @@ bool CableSession::handle_pin_key(uint32_t key) {
 
 void CableSession::set_state(CableState state, const std::string& status) {
     StatusCallback cb;
+    CableState applied = state;
+    std::string applied_status = status;
     {
         std::lock_guard lock(mutex_);
+        // Terminal failures stick until the session is stopped/restarted so a
+        // later "Session complete" / advert line cannot hide the real error.
+        if (state_ == CableState::Failed && state != CableState::Failed &&
+            state != CableState::Idle) {
+            return;
+        }
         state_ = state;
         status_ = status;
+        applied = state_;
+        applied_status = status_;
         cb = status_cb_;
     }
     if (cb) {
-        cb(state, status);
+        cb(applied, applied_status);
     }
 }
 
@@ -484,11 +503,20 @@ void CableSession::pump_helper_output() {
                 } else if (status.find("PIN ready") != std::string::npos) {
                     set_awaiting_pin(false);
                     status = "PIN ready — hold near browser";
+                } else if (status.find("Tunnel error") != std::string::npos ||
+                           status.find("Tunnel closed") != std::string::npos) {
+                    next = CableState::Failed;
+                    set_awaiting_pin(false);
+                } else if (status.find("Session complete") != std::string::npos) {
+                    next = CableState::Completed;
+                    set_awaiting_pin(false);
                 } else if (status.find("Unlocking") != std::string::npos ||
                            status.find("Touch USB key") != std::string::npos ||
                            status.find("PIN submitted") != std::string::npos ||
-                           status.find("Key confirmed") != std::string::npos ||
-                           status.find("Key error") != std::string::npos) {
+                           status.find("Key confirmed") != std::string::npos) {
+                    set_awaiting_pin(false);
+                } else if (status.find("Key error") != std::string::npos) {
+                    next = CableState::Failed;
                     set_awaiting_pin(false);
                 }
             } else if (line.find("Waiting for tunnel") != std::string::npos ||
@@ -497,7 +525,7 @@ void CableSession::pump_helper_output() {
                 status = "Connecting tunnel...";
             } else if (line.find("Advertisement registered") != std::string::npos) {
                 next = CableState::Advertising;
-                status = "Advertising — hold near browser";
+                status = "Advertising — hold near phone";
             } else if (line.find("Noise handshake complete") != std::string::npos) {
                 next = CableState::TunnelConnected;
                 status = "Browser connected";
@@ -521,9 +549,21 @@ void CableSession::pump_helper_output() {
                 status = "Session complete";
             } else if (line.find("No USB CTAP") != std::string::npos ||
                        line.find("USB device error") != std::string::npos ||
-                       line.find("Fatal error") != std::string::npos) {
+                       line.find("Fatal error") != std::string::npos ||
+                       line.find("Decryption failed") != std::string::npos ||
+                       line.find("Failed to register advertisement") != std::string::npos ||
+                       line.find("Failed to register") != std::string::npos) {
                 next = CableState::Failed;
                 status = line.size() > 80 ? line.substr(0, 77) + "..." : line;
+            } else if (line.find("Connection closed") != std::string::npos) {
+                // Browser/iOS often closes after a stall; surface it instead of
+                // letting a later "Session complete" look like success.
+                if (state() != CableState::Completed) {
+                    next = CableState::Failed;
+                    status = "Browser disconnected";
+                } else {
+                    continue;
+                }
             } else {
                 // Ignore noisy helper chatter (CBOR dumps, debug).
                 continue;

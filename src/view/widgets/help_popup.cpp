@@ -23,7 +23,7 @@ struct HelpRow {
 
 constexpr std::array<HelpRow, 5> kKeysRows = {{
     {"HOLD ESC / 4", "Exit"},
-    {"UP / DOWN", "Select key"},
+    {"F/X or arrows", "Select key"},
     {"ENTER", "Key getInfo"},
     {"S", "Scan browser QR"},
     {"R", "Refresh USB keys"},

@@ -575,7 +575,8 @@ def _start_pin_reader() -> None:
     _pin_reader_stop.clear()
     _pin_reader_thread = threading.Thread(target=_pin_reader_loop, name="pin-reader", daemon=True)
     _pin_reader_thread.start()
-    logging.info("STATUS: Type USB key PIN, Enter to unlock")
+    # Do not STATUS-prompt here: iOS still shows "Connecting…" until the
+    # post-handshake getInfo is sent. Prompt after the browser is connected.
 
 
 def _wait_for_pin(timeout_s: float = 90.0) -> str | None:
@@ -912,8 +913,6 @@ async def handler(websocket):
 
     result = hs.finish()
     logging.info("Noise handshake complete.")
-    if not _session_pin_event.is_set():
-        logging.info("STATUS: Type USB key PIN, Enter to unlock")
 
     send_cipher    = result.send_cipher
     receive_cipher = result.receive_cipher
@@ -922,6 +921,7 @@ async def handler(websocket):
     # response as a bare CBOR wrapper map {1: cbor_encoded_info_bytes}.
     # The client reads this BEFORE sending any CTAP requests (CTAP 2.3
     # sctn-hybrid "readPostHandshakeMessage"); it does NOT have a type byte.
+    # iOS leaves "Connecting…" only after this message — do not block on PIN first.
     info_request = bytes([CTAP_GET_INFO])
     _log_ctap_message("request", info_request, CTAP_COMMAND_NAMES)
     info_response = await _dispatch_ctap_async(info_request, websocket, send_cipher)
@@ -933,20 +933,28 @@ async def handler(websocket):
     await websocket.send(_channel_encrypt(send_cipher, post_handshake))
     logging.debug("Sent post-handshake cached getInfo.")
 
+    # Now the phone should show "Finish on other device". Ask for PIN so it is
+    # ready before makeCredential/getAssertion (keepalives cover any wait).
+    if not _session_pin_event.is_set():
+        logging.info("STATUS: Type USB key PIN, Enter to unlock")
+
     # CTAP request/response loop.
     # Each frame: decrypt -> unpad -> [type_byte(0x01)] || ctap_request
     #             encrypt  <- pad  <- [type_byte(0x01)] || ctap_response
+    session_ok = False
     while True:
         try:
             raw = await websocket.recv()
         except Exception as exc:
             logging.info("Connection closed: %s", exc)
+            logging.info("STATUS: Tunnel closed — browser disconnected")
             break
 
         try:
             plaintext = _channel_decrypt(receive_cipher, raw)
         except Exception as exc:
             logging.error("Decryption failed: %s", exc)
+            logging.info("STATUS: Tunnel error — decrypt failed")
             break
 
         if not plaintext:
@@ -958,6 +966,7 @@ async def handler(websocket):
 
         if frame_type == CTAP_FRAME_SHUTDOWN:
             logging.info("Client sent Shutdown frame -- closing.")
+            session_ok = True
             break
 
         if frame_type == CTAP_FRAME_UPDATE:
@@ -976,7 +985,11 @@ async def handler(websocket):
         await websocket.send(_channel_encrypt(send_cipher, response_frame))
 
     _clear_session_pin()
-    logging.info("Session complete -- exiting.")
+    if session_ok:
+        logging.info("Session complete -- exiting.")
+        logging.info("STATUS: Session complete")
+    else:
+        logging.info("Session ended after tunnel/browser error.")
     mainloop.quit()
 
 

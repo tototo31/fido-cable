@@ -44,9 +44,17 @@ BaseViewModel::BaseViewModel()
 #endif
     cable_->set_status_callback([this](fido::CableState state, const std::string& status) {
         // Cable worker threads must not touch LVGL subjects directly.
-        pending_cable_state_ = state;
-        pending_cable_status_ = status;
-        cable_status_pending_ = true;
+        {
+            std::lock_guard lock(cable_status_mutex_);
+            // Prefer sticky failure over a racing later "complete/idle" line.
+            if (cable_status_pending_ && pending_cable_state_ == fido::CableState::Failed &&
+                state != fido::CableState::Failed) {
+                return;
+            }
+            pending_cable_state_ = state;
+            pending_cable_status_ = status;
+            cable_status_pending_ = true;
+        }
         lv_async_call(deliver_cable_status_async, this);
     });
     refresh_devices();
@@ -97,11 +105,21 @@ void BaseViewModel::device_poll_timer_cb(lv_timer_t* timer) {
 
 void BaseViewModel::deliver_cable_status_async(void* user_data) {
     auto* self = static_cast<BaseViewModel*>(user_data);
-    if (!self || !self->cable_status_pending_) {
+    if (!self) {
         return;
     }
-    self->cable_status_pending_ = false;
-    self->on_cable_status(self->pending_cable_state_, self->pending_cable_status_);
+    fido::CableState state = fido::CableState::Idle;
+    std::string status;
+    {
+        std::lock_guard lock(self->cable_status_mutex_);
+        if (!self->cable_status_pending_) {
+            return;
+        }
+        self->cable_status_pending_ = false;
+        state = self->pending_cable_state_;
+        status = self->pending_cable_status_;
+    }
+    self->on_cable_status(state, status);
 }
 
 lv_subject_t* BaseViewModel::title_subject() {
