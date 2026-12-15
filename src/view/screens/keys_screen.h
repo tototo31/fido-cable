@@ -15,7 +15,9 @@ protected:
 
 private:
     void apply_source();
+    void rebuild_list();
     static void source_changed_cb(lv_observer_t* observer, lv_subject_t* subject);
+    static void list_changed_cb(lv_observer_t* observer, lv_subject_t* subject);
 
     lv_obj_t* status_{nullptr};
     lv_obj_t* list_{nullptr};

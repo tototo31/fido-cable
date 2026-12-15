@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <vector>
@@ -30,6 +31,20 @@ std::string lowercase(std::string value) {
         return static_cast<char>(std::tolower(character));
     });
     return value;
+}
+
+bool parse_int(const std::string& value, int& result) {
+    const auto normalized = trim(value);
+    if (normalized.empty()) {
+        return false;
+    }
+    char* end = nullptr;
+    const long parsed = std::strtol(normalized.c_str(), &end, 10);
+    if (end == normalized.c_str() || (end && *end != '\0') || parsed < 0 || parsed > 1000) {
+        return false;
+    }
+    result = static_cast<int>(parsed);
+    return true;
 }
 
 bool parse_bool(const std::string& value, bool& result) {
@@ -95,6 +110,11 @@ bool load_application_config(const std::string& path,
                 error = "invalid dark_mode value at line " + std::to_string(line_number);
                 return false;
             }
+        } else if (section == "application" && key == "accent") {
+            if (!parse_int(line.substr(separator + 1), config.accent)) {
+                error = "invalid accent value at line " + std::to_string(line_number);
+                return false;
+            }
         }
     }
 
@@ -128,16 +148,28 @@ bool save_application_config(const std::string& path,
     bool in_application_section = false;
     bool found_application_section = false;
     bool wrote_dark_mode = false;
+    bool wrote_accent = false;
     const std::string dark_mode_line = config.dark_mode ? "dark_mode=yes" : "dark_mode=no";
+    const std::string accent_line = "accent=" + std::to_string(config.accent);
+
+    auto write_missing = [&]() {
+        if (!wrote_dark_mode) {
+            updated.push_back(dark_mode_line);
+            wrote_dark_mode = true;
+        }
+        if (!wrote_accent) {
+            updated.push_back(accent_line);
+            wrote_accent = true;
+        }
+    };
 
     for (const auto& current_line : lines) {
         const auto normalized = trim(current_line);
         const bool section_header = normalized.size() >= 2 && normalized.front() == '[' &&
                                     normalized.back() == ']';
         if (section_header) {
-            if (in_application_section && !wrote_dark_mode) {
-                updated.push_back(dark_mode_line);
-                wrote_dark_mode = true;
+            if (in_application_section) {
+                write_missing();
             }
             in_application_section = is_section(current_line, "application");
             found_application_section = found_application_section || in_application_section;
@@ -150,17 +182,24 @@ bool save_application_config(const std::string& path,
             }
             continue;
         }
+        if (in_application_section && is_key(current_line, "accent")) {
+            if (!wrote_accent) {
+                updated.push_back(accent_line);
+                wrote_accent = true;
+            }
+            continue;
+        }
         updated.push_back(current_line);
     }
 
-    if (!wrote_dark_mode) {
+    if (!wrote_dark_mode || !wrote_accent) {
         if (!updated.empty() && !updated.back().empty()) {
             updated.emplace_back();
         }
         if (!found_application_section) {
             updated.emplace_back("[application]");
         }
-        updated.push_back(dark_mode_line);
+        write_missing();
     }
 
     std::ofstream output(path, std::ios::trunc);

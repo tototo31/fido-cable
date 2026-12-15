@@ -14,6 +14,7 @@
 #include "lvgl.h"
 
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -31,15 +32,20 @@ public:
 
     lv_subject_t* title_subject();
     lv_subject_t* dark_mode_subject();
+    lv_subject_t* accent_subject();
     lv_subject_t* current_page_subject();
     lv_subject_t* status_subject();
     lv_subject_t* device_list_subject();
     lv_subject_t* detail_subject();
     lv_subject_t* scan_status_subject();
     lv_subject_t* session_status_subject();
+    lv_subject_t* session_state_subject();
+    lv_subject_t* session_phase_subject();
+    lv_subject_t* session_pin_length_subject();
     lv_subject_t* pcsc_status_subject();
     lv_subject_t* card_detail_subject();
     lv_subject_t* card_scroll_subject();
+    lv_subject_t* detail_scroll_subject();
     lv_subject_t* show_pcsc_subject();
     lv_subject_t* pcsc_available_subject();
     lv_subject_t* hidraw_present_subject();
@@ -50,6 +56,9 @@ public:
     bool is_dark_mode() const;
     void set_dark_mode(bool enabled);
     void toggle_dark_mode();
+    int accent() const;
+    void set_accent(int index);
+    void cycle_accent();
 
     model::AppPage current_page() const;
     void show_keys_page();
@@ -63,10 +72,13 @@ public:
     void toggle_keys_source();
     void interrogate_card();
     void scroll_card(int direction);
+    void scroll_detail(int direction);
     bool pcsc_available() const { return pcsc_available_; }
     bool hidraw_present() const { return hidraw_present_; }
     bool pcsc_reader_present() const { return pcsc_reader_present_; }
     bool showing_pcsc() const { return show_pcsc_; }
+    bool card_row_selected() const { return card_row_selected_; }
+    lv_subject_t* card_row_subject();
     void select_next_device();
     void select_prev_device();
     void open_selected_device();
@@ -87,15 +99,23 @@ public:
 
 private:
     void publish_all();
+    void publish_session_visuals();
     void publish_devices();
     void publish_detail();
     void publish_pcsc_if_changed();
     void publish_hidraw_presence();
     void publish_reader_presence(bool present);
+    void rebuild_listed_cards();
+    int list_row_count() const;
+    void clamp_list_row();
+    bool list_row_selects_card() const;
+    const platform::PcscReader* selected_listed_card() const;
     void apply_card_detail(const platform::PcscInterrogation& result);
     void on_cable_status(fido::CableState state, const std::string& status);
     static void on_pcsc_interrogation(const platform::PcscInterrogation& result, void* user);
     static void deliver_pcsc_interrogation_async(void* user_data);
+    static void on_pcsc_snapshot(void* user);
+    static void deliver_pcsc_snapshot_async(void* user_data);
     static void deliver_cable_status_async(void* user_data);
     static void device_poll_timer_cb(lv_timer_t* timer);
     static std::string devices_fingerprint(const std::vector<fido::HidDeviceInfo>& devices);
@@ -109,30 +129,46 @@ private:
     std::mutex pcsc_result_mutex_;
     platform::PcscInterrogation pending_pcsc_interrogation_{};
     bool pcsc_interrogation_pending_{false};
+    std::atomic<bool> pcsc_snapshot_queued_{false};
     lv_timer_t* device_poll_timer_{nullptr};
     std::string devices_fingerprint_;
     platform::PcscMonitor pcsc_monitor_;
     std::string pcsc_fingerprint_;
+    uint64_t last_pcsc_generation_{~uint64_t{0}};
+    int daemon_down_streak_{0};
     bool pcsc_available_{false};
     bool hidraw_present_{false};
     bool pcsc_reader_present_{false};
     bool show_pcsc_{false};
+    // Last Ready reader list, kept across a single Error so the bridge line does not flicker.
+    std::vector<platform::PcscReader> bridge_readers_;
+    // Card rows drawn on the hidraw list, in the same order as the cursor.
+    std::vector<platform::PcscReader> listed_cards_;
+    int list_row_{0};
+    bool card_row_selected_{false};
+    int session_phase_{0};
 
     reactive::StringSubject<32> title_subject_;
     reactive::BoolSubject dark_mode_subject_;
+    reactive::IntSubject accent_subject_;
     reactive::IntSubject current_page_subject_;
     reactive::StringSubject<96> status_subject_;
     reactive::StringSubject<512> device_list_subject_;
     reactive::StringSubject<256> detail_subject_;
     reactive::StringSubject<96> scan_status_subject_;
     reactive::StringSubject<128> session_status_subject_;
+    reactive::IntSubject session_state_subject_;
+    reactive::IntSubject session_phase_subject_;
+    reactive::IntSubject session_pin_length_subject_;
     reactive::StringSubject<768> pcsc_status_subject_;
     reactive::StringSubject<1024> card_detail_subject_;
     reactive::IntSubject card_scroll_subject_{0};
+    reactive::IntSubject detail_scroll_subject_{0};
     reactive::BoolSubject show_pcsc_subject_{false};
     reactive::BoolSubject pcsc_available_subject_{false};
     reactive::BoolSubject hidraw_present_subject_{false};
     reactive::BoolSubject pcsc_reader_present_subject_{false};
+    reactive::BoolSubject card_row_subject_{false};
     reactive::BoolSubject quit_requested_subject_;
     reactive::IntSubject selected_index_subject_;
 };

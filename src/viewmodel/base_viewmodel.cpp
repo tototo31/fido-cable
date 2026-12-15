@@ -7,12 +7,14 @@
 #include "base_viewmodel.h"
 
 #include "ctap2.h"
+#include "theme.h"
 #include "ctap_hid.h"
 #include "hidraw_enumerator.h"
 #include "qr_parser.h"
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <sstream>
 #include <vector>
 
@@ -37,20 +39,90 @@ const char* card_state_label(platform::PcscCardState state) {
     return "empty";
 }
 
-std::string one_line_name(std::string name) {
+std::string one_line_name(std::string name, size_t max = 36) {
     for (char& ch : name) {
         if (ch == '\n' || ch == '\r') {
             ch = ' ';
         }
     }
-    constexpr size_t kMax = 36;
-    if (name.size() > kMax) {
-        name.resize(kMax);
-        if (kMax >= 3) {
-            name.replace(kMax - 3, 3, "...");
+    if (name.size() > max) {
+        name.resize(max);
+        if (max >= 3) {
+            name.replace(max - 3, 3, "...");
         }
     }
     return name;
+}
+
+std::string short_reader_name(std::string name) {
+    name = one_line_name(std::move(name), 80);
+    const auto bracket = name.find(" [");
+    if (bracket != std::string::npos) {
+        name.resize(bracket);
+    }
+    const auto paren = name.find(" (");
+    if (paren != std::string::npos) {
+        name.resize(paren);
+    }
+    const char* suffixes[] = {" Contact Reader", " Contactless Reader", " Smart Card Reader"};
+    for (const char* suffix : suffixes) {
+        const size_t len = std::strlen(suffix);
+        if (name.size() > len && name.compare(name.size() - len, len, suffix) == 0) {
+            name.resize(name.size() - len);
+            break;
+        }
+    }
+    return one_line_name(std::move(name), 24);
+}
+
+std::string card_name_from_atr(const std::vector<uint8_t>& atr) {
+    std::string best;
+    std::string current;
+    auto consider = [&]() {
+        if (current.size() >= 4 && current.size() > best.size()) {
+            best = current;
+        }
+        current.clear();
+    };
+    for (uint8_t byte : atr) {
+        if (byte >= 0x21 && byte <= 0x7E) {
+            current.push_back(static_cast<char>(byte));
+        } else {
+            consider();
+        }
+    }
+    consider();
+    return best.empty() ? "card" : best;
+}
+
+const platform::PcscReader* presented_reader(const std::vector<platform::PcscReader>& readers) {
+    const platform::PcscReader* mute = nullptr;
+    for (const auto& reader : readers) {
+        if (reader.name.empty()) {
+            continue;
+        }
+        if (reader.state == platform::PcscCardState::Present) {
+            return &reader;
+        }
+        if (reader.state == platform::PcscCardState::Mute && !mute) {
+            mute = &reader;
+        }
+    }
+    return mute;
+}
+
+std::string reader_card_label(const platform::PcscReader& reader) {
+    if (reader.state == platform::PcscCardState::Mute) {
+        return short_reader_name(reader.name) + "  mute";
+    }
+    return short_reader_name(reader.name) + "  " + card_name_from_atr(reader.atr);
+}
+
+std::string bridge_device_label(const std::vector<platform::PcscReader>& readers) {
+    if (const platform::PcscReader* chosen = presented_reader(readers)) {
+        return reader_card_label(*chosen);
+    }
+    return "NFC bridge";
 }
 
 const char* protocol_label(int protocol) {
@@ -149,7 +221,13 @@ std::string pcsc_fingerprint(const platform::PcscSnapshot& snap) {
     std::ostringstream oss;
     oss << static_cast<int>(snap.availability) << '|' << snap.detail << '|';
     for (const auto& reader : snap.readers) {
-        oss << reader.name << '=' << static_cast<int>(reader.state) << ';';
+        oss << reader.name << '=' << static_cast<int>(reader.state) << ':';
+        for (uint8_t byte : reader.atr) {
+            char hex[3];
+            std::snprintf(hex, sizeof(hex), "%02x", byte);
+            oss << hex;
+        }
+        oss << ';';
     }
     return oss.str();
 }
@@ -160,12 +238,16 @@ BaseViewModel::BaseViewModel()
     : cable_(std::make_unique<fido::CableSession>()),
       title_subject_(model_.app_title()),
       dark_mode_subject_(model_.dark_mode()),
+      accent_subject_(model_.accent()),
       current_page_subject_(page_to_int(model_.current_page())),
       status_subject_(model_.status_line().c_str()),
       device_list_subject_(""),
       detail_subject_(""),
       scan_status_subject_("Point at browser QR"),
       session_status_subject_("Idle"),
+      session_state_subject_(static_cast<int>(fido::CableState::Idle)),
+      session_phase_subject_(0),
+      session_pin_length_subject_(-1),
       pcsc_status_subject_(""),
       card_detail_subject_(""),
       quit_requested_subject_(false),
@@ -192,6 +274,8 @@ BaseViewModel::BaseViewModel()
         lv_async_call(deliver_cable_status_async, this);
     });
     pcsc_monitor_.set_interrogate_handler(&BaseViewModel::on_pcsc_interrogation, this);
+    pcsc_monitor_.set_snapshot_handler(&BaseViewModel::on_pcsc_snapshot, this);
+    pcsc_monitor_.start();
     refresh_devices();
     publish_pcsc_if_changed();
     device_poll_timer_ = lv_timer_create(device_poll_timer_cb, 1000, this);
@@ -207,8 +291,10 @@ BaseViewModel::~BaseViewModel() {
     pcsc_monitor_.shutdown();
     lv_async_call_cancel(deliver_cable_status_async, this);
     lv_async_call_cancel(deliver_pcsc_interrogation_async, this);
+    lv_async_call_cancel(deliver_pcsc_snapshot_async, this);
     cable_status_pending_ = false;
     pcsc_interrogation_pending_ = false;
+    pcsc_snapshot_queued_.store(false);
     cable_->stop();
 }
 
@@ -272,6 +358,10 @@ lv_subject_t* BaseViewModel::dark_mode_subject() {
     return dark_mode_subject_.native();
 }
 
+lv_subject_t* BaseViewModel::accent_subject() {
+    return accent_subject_.native();
+}
+
 lv_subject_t* BaseViewModel::current_page_subject() {
     return current_page_subject_.native();
 }
@@ -296,6 +386,18 @@ lv_subject_t* BaseViewModel::session_status_subject() {
     return session_status_subject_.native();
 }
 
+lv_subject_t* BaseViewModel::session_state_subject() {
+    return session_state_subject_.native();
+}
+
+lv_subject_t* BaseViewModel::session_phase_subject() {
+    return session_phase_subject_.native();
+}
+
+lv_subject_t* BaseViewModel::session_pin_length_subject() {
+    return session_pin_length_subject_.native();
+}
+
 lv_subject_t* BaseViewModel::pcsc_status_subject() {
     return pcsc_status_subject_.native();
 }
@@ -306,6 +408,10 @@ lv_subject_t* BaseViewModel::card_detail_subject() {
 
 lv_subject_t* BaseViewModel::card_scroll_subject() {
     return card_scroll_subject_.native();
+}
+
+lv_subject_t* BaseViewModel::detail_scroll_subject() {
+    return detail_scroll_subject_.native();
 }
 
 lv_subject_t* BaseViewModel::show_pcsc_subject() {
@@ -322,6 +428,10 @@ lv_subject_t* BaseViewModel::hidraw_present_subject() {
 
 lv_subject_t* BaseViewModel::pcsc_reader_present_subject() {
     return pcsc_reader_present_subject_.native();
+}
+
+lv_subject_t* BaseViewModel::card_row_subject() {
+    return card_row_subject_.native();
 }
 
 lv_subject_t* BaseViewModel::quit_requested_subject() {
@@ -344,6 +454,26 @@ void BaseViewModel::set_dark_mode(bool enabled) {
 void BaseViewModel::toggle_dark_mode() {
     model_.toggle_dark_mode();
     publish_all();
+}
+
+int BaseViewModel::accent() const {
+    const int index = model_.accent();
+    if (index < 0) {
+        return 0;
+    }
+    return index % view::kAccentCount;
+}
+
+void BaseViewModel::set_accent(int index) {
+    if (index < 0) {
+        index = 0;
+    }
+    model_.set_accent(index % view::kAccentCount);
+    accent_subject_.set(model_.accent());
+}
+
+void BaseViewModel::cycle_accent() {
+    set_accent(model_.accent() + 1);
 }
 
 model::AppPage BaseViewModel::current_page() const {
@@ -395,9 +525,14 @@ void BaseViewModel::refresh_devices() {
 #else
     const bool include_mock = false;
 #endif
+    rebuild_listed_cards();
+    const bool selecting_card = list_row_selects_card();
     auto devices = fido::enumerate_fido_hidraw_devices(include_mock);
     devices_fingerprint_ = devices_fingerprint(devices);
     model_.set_devices(std::move(devices));
+    if (!selecting_card && model_.selected_device_index() >= 0) {
+        list_row_ = model_.selected_device_index();
+    }
     if (model_.devices().empty()) {
         model_.set_status_line("No FIDO hidraw keys");
     } else {
@@ -408,29 +543,37 @@ void BaseViewModel::refresh_devices() {
 }
 
 void BaseViewModel::select_next_device() {
-    if (model_.devices().empty()) {
+    rebuild_listed_cards();
+    const int count = list_row_count();
+    if (count <= 0) {
         return;
     }
-    const int next = (model_.selected_device_index() + 1) % static_cast<int>(model_.devices().size());
-    model_.set_selected_device_index(next);
+    list_row_ = (list_row_ + 1) % count;
     publish_devices();
     publish_all();
 }
 
 void BaseViewModel::select_prev_device() {
-    if (model_.devices().empty()) {
+    rebuild_listed_cards();
+    const int count = list_row_count();
+    if (count <= 0) {
         return;
     }
-    int prev = model_.selected_device_index() - 1;
-    if (prev < 0) {
-        prev = static_cast<int>(model_.devices().size()) - 1;
+    list_row_ -= 1;
+    if (list_row_ < 0) {
+        list_row_ = count - 1;
     }
-    model_.set_selected_device_index(prev);
     publish_devices();
     publish_all();
 }
 
 void BaseViewModel::open_selected_device() {
+    rebuild_listed_cards();
+    clamp_list_row();
+    if (list_row_selects_card()) {
+        interrogate_card();
+        return;
+    }
     if (!model_.has_selected_device()) {
         model_.set_status_line("Select a key first");
         publish_all();
@@ -488,15 +631,23 @@ void BaseViewModel::toggle_keys_source() {
 }
 
 void BaseViewModel::interrogate_card() {
+    rebuild_listed_cards();
     const bool on_card = model_.current_page() == model::AppPage::Card;
-    if (!pcsc_available_ || (!show_pcsc_ && !on_card)) {
+    const bool from_list = model_.current_page() == model::AppPage::Keys && !show_pcsc_ && list_row_selects_card();
+    if (!pcsc_available_ || (!show_pcsc_ && !on_card && !from_list)) {
         return;
+    }
+    std::string reader;
+    if (from_list) {
+        if (const platform::PcscReader* card = selected_listed_card()) {
+            reader = card->name;
+        }
     }
     card_detail_subject_.set("Reading card...");
     if (!on_card) {
         show_card_page();
     }
-    pcsc_monitor_.request_interrogate();
+    pcsc_monitor_.request_interrogate(reader);
 }
 
 void BaseViewModel::scroll_card(int direction) {
@@ -504,6 +655,13 @@ void BaseViewModel::scroll_card(int direction) {
         return;
     }
     card_scroll_subject_.set(card_scroll_subject_.value() + (direction > 0 ? 1 : -1));
+}
+
+void BaseViewModel::scroll_detail(int direction) {
+    if (model_.current_page() != model::AppPage::KeyDetail || direction == 0) {
+        return;
+    }
+    detail_scroll_subject_.set(detail_scroll_subject_.value() + (direction > 0 ? 1 : -1));
 }
 
 void BaseViewModel::on_pcsc_interrogation(const platform::PcscInterrogation& result, void* user) {
@@ -524,6 +682,28 @@ void BaseViewModel::deliver_pcsc_interrogation_async(void* user_data) {
     if (!self) {
         return;
     }
+    self->publish_pcsc_if_changed();
+}
+
+void BaseViewModel::on_pcsc_snapshot(void* user) {
+    auto* self = static_cast<BaseViewModel*>(user);
+    if (!self) {
+        return;
+    }
+    // Coalesce a burst of polls into one LVGL turn. publish reads the latest snapshot.
+    bool expected = false;
+    if (!self->pcsc_snapshot_queued_.compare_exchange_strong(expected, true)) {
+        return;
+    }
+    lv_async_call(deliver_pcsc_snapshot_async, self);
+}
+
+void BaseViewModel::deliver_pcsc_snapshot_async(void* user_data) {
+    auto* self = static_cast<BaseViewModel*>(user_data);
+    if (!self) {
+        return;
+    }
+    self->pcsc_snapshot_queued_.store(false);
     self->publish_pcsc_if_changed();
 }
 
@@ -560,7 +740,8 @@ void BaseViewModel::start_hybrid_session() {
         publish_all();
         return;
     }
-    if (!model_.has_selected_device()) {
+    rebuild_listed_cards();
+    if (list_row_selects_card() || !model_.has_selected_device()) {
         model_.set_cable_status("Select a USB key first");
         show_keys_page();
         publish_all();
@@ -621,6 +802,25 @@ void BaseViewModel::publish_pcsc_if_changed() {
         apply_card_detail(result);
     }
     const platform::PcscSnapshot snap = pcsc_monitor_.snapshot();
+    if (snap.generation == last_pcsc_generation_) {
+        return;
+    }
+    last_pcsc_generation_ = snap.generation;
+
+    // A reader-list glitch must not blank key 5 or leave the PC/SC pane.
+    if (snap.availability == platform::PcscAvailability::Error && pcsc_available_) {
+        daemon_down_streak_ = 0;
+        return;
+    }
+    if (snap.availability == platform::PcscAvailability::DaemonDown && pcsc_available_) {
+        ++daemon_down_streak_;
+        if (daemon_down_streak_ < 2) {
+            return;
+        }
+    } else {
+        daemon_down_streak_ = 0;
+    }
+
     const std::string fingerprint = pcsc_fingerprint(snap);
     if (fingerprint == pcsc_fingerprint_) {
         return;
@@ -637,40 +837,119 @@ void BaseViewModel::publish_pcsc_if_changed() {
         }
     }
     publish_reader_presence(available && !snap.readers.empty());
+    if (available) {
+        bridge_readers_ = snap.readers;
+    } else {
+        bridge_readers_.clear();
+    }
+    // The hidraw list shows a presented card even when pcsc-fido has not created a virtual key.
+    publish_devices();
+    if (model_.current_page() == model::AppPage::KeyDetail) {
+        publish_detail();
+    }
+}
+
+void BaseViewModel::rebuild_listed_cards() {
+    listed_cards_.clear();
+    const platform::PcscReader* bridge_reader = nullptr;
+    bool bridge_listed = false;
+    for (const auto& device : model_.devices()) {
+        if (device.virtual_bridge) {
+            bridge_listed = true;
+            bridge_reader = presented_reader(bridge_readers_);
+            break;
+        }
+    }
+    for (const auto& reader : bridge_readers_) {
+        if (reader.state != platform::PcscCardState::Present && reader.state != platform::PcscCardState::Mute) {
+            continue;
+        }
+        if (bridge_listed && bridge_reader && &reader == bridge_reader) {
+            continue;
+        }
+        listed_cards_.push_back(reader);
+    }
+}
+
+int BaseViewModel::list_row_count() const {
+    return static_cast<int>(model_.devices().size() + listed_cards_.size());
+}
+
+void BaseViewModel::clamp_list_row() {
+    const int count = list_row_count();
+    if (count <= 0) {
+        list_row_ = 0;
+        return;
+    }
+    if (list_row_ < 0 || list_row_ >= count) {
+        list_row_ = 0;
+    }
+}
+
+bool BaseViewModel::list_row_selects_card() const {
+    const int device_count = static_cast<int>(model_.devices().size());
+    return list_row_ >= device_count && list_row_ < device_count + static_cast<int>(listed_cards_.size());
+}
+
+const platform::PcscReader* BaseViewModel::selected_listed_card() const {
+    if (!list_row_selects_card()) {
+        return nullptr;
+    }
+    const int device_count = static_cast<int>(model_.devices().size());
+    return &listed_cards_[static_cast<size_t>(list_row_ - device_count)];
 }
 
 void BaseViewModel::publish_devices() {
     std::ostringstream oss;
+    rebuild_listed_cards();
+    clamp_list_row();
     const auto& devices = model_.devices();
-    if (devices.empty()) {
-        oss << "(none)";
-    } else {
-        for (size_t i = 0; i < devices.size(); ++i) {
-            if (i) {
-                oss << "\n";
-            }
-            const auto& device = devices[i];
-            const bool selected = static_cast<int>(i) == model_.selected_device_index();
-            oss << (selected ? ">" : " ");
-            if (!device.manufacturer.empty() &&
-                device.product.find(device.manufacturer) == std::string::npos) {
-                oss << device.manufacturer << " ";
-            }
-            oss << device.product;
-            char ids[32];
-            std::snprintf(ids,
-                          sizeof(ids),
-                          "%04x:%04x",
-                          device.vendor_id,
-                          device.product_id);
-            oss << " " << ids;
-            if (device.mock) {
-                oss << " [mock]";
-            }
+    bool any = false;
+    for (size_t i = 0; i < devices.size(); ++i) {
+        if (any) {
+            oss << "\n";
+        }
+        any = true;
+        const auto& device = devices[i];
+        const bool selected = static_cast<int>(i) == list_row_;
+        oss << (selected ? ">" : " ");
+        if (device.virtual_bridge) {
+            oss << bridge_device_label(bridge_readers_);
+            continue;
+        }
+        if (!device.manufacturer.empty() &&
+            device.product.find(device.manufacturer) == std::string::npos) {
+            oss << device.manufacturer << " ";
+        }
+        oss << device.product;
+        char ids[32];
+        std::snprintf(ids, sizeof(ids), "%04x:%04x", device.vendor_id, device.product_id);
+        oss << " " << ids;
+        if (device.mock) {
+            oss << " [mock]";
         }
     }
+    for (size_t i = 0; i < listed_cards_.size(); ++i) {
+        if (any) {
+            oss << "\n";
+        }
+        any = true;
+        const bool selected = static_cast<int>(devices.size() + i) == list_row_;
+        oss << (selected ? ">" : " ") << reader_card_label(listed_cards_[i]);
+    }
+    if (!any) {
+        oss << "(none)";
+    }
     device_list_subject_.set(oss.str().c_str());
-    selected_index_subject_.set(model_.selected_device_index());
+    selected_index_subject_.set(list_row_);
+    if (list_row_ >= 0 && list_row_ < static_cast<int>(devices.size())) {
+        model_.set_selected_device_index(list_row_);
+    }
+    const bool card_selected = list_row_selects_card();
+    if (card_selected != card_row_selected_) {
+        card_row_selected_ = card_selected;
+        card_row_subject_.set(card_selected);
+    }
     publish_hidraw_presence();
 }
 
@@ -700,15 +979,19 @@ void BaseViewModel::publish_reader_presence(bool present) {
 void BaseViewModel::publish_detail() {
     std::ostringstream oss;
     if (const auto* device = model_.selected_device()) {
-        oss << device->product << "\n";
-        if (!device->manufacturer.empty()) {
-            oss << device->manufacturer << "\n";
-        }
-        char ids[32];
-        std::snprintf(ids, sizeof(ids), "%04x:%04x", device->vendor_id, device->product_id);
-        oss << ids << "\n" << device->path << "\n";
-        if (!device->serial.empty()) {
-            oss << device->serial << "\n";
+        if (device->virtual_bridge) {
+            oss << bridge_device_label(bridge_readers_) << "\n" << device->path << "\n";
+        } else {
+            oss << device->product << "\n";
+            if (!device->manufacturer.empty()) {
+                oss << device->manufacturer << "\n";
+            }
+            char ids[32];
+            std::snprintf(ids, sizeof(ids), "%04x:%04x", device->vendor_id, device->product_id);
+            oss << ids << "\n" << device->path << "\n";
+            if (!device->serial.empty()) {
+                oss << device->serial << "\n";
+            }
         }
     }
     const auto& info = model_.get_info();
@@ -729,12 +1012,43 @@ void BaseViewModel::publish_detail() {
     detail_subject_.set(oss.str().c_str());
 }
 
+void BaseViewModel::publish_session_visuals() {
+    const auto state = model_.cable_state();
+    switch (state) {
+    case fido::CableState::WaitingForPhone:
+        session_phase_ = 0;
+        break;
+    case fido::CableState::Advertising:
+        session_phase_ = 1;
+        break;
+    case fido::CableState::TunnelConnected:
+        session_phase_ = 2;
+        break;
+    case fido::CableState::Proxying:
+        session_phase_ = 3;
+        break;
+    case fido::CableState::Completed:
+        session_phase_ = 4;
+        break;
+    case fido::CableState::Idle:
+        session_phase_ = 0;
+        break;
+    case fido::CableState::Failed:
+        break;
+    }
+    session_state_subject_.set(static_cast<int>(state));
+    session_phase_subject_.set(session_phase_);
+    session_pin_length_subject_.set(cable_ ? cable_->pin_length() : -1);
+}
+
 void BaseViewModel::publish_all() {
     title_subject_.set(model_.app_title());
     dark_mode_subject_.set(model_.dark_mode());
+    accent_subject_.set(model_.accent());
     current_page_subject_.set(page_to_int(model_.current_page()));
     status_subject_.set(model_.status_line().c_str());
     session_status_subject_.set(model_.cable_status().c_str());
+    publish_session_visuals();
     publish_devices();
     publish_detail();
 }

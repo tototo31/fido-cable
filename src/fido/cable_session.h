@@ -36,6 +36,8 @@ public:
     std::string status_text() const;
     bool running() const;
     bool awaiting_pin() const;
+    // -1 when the helper is not waiting for a PIN. Otherwise the digit count.
+    int pin_length() const;
 
     // Collect USB-key PIN while the helper waits on the private PIN pipe.
     // Returns true if the key was consumed by PIN entry.

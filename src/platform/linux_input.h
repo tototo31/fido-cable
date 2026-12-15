@@ -11,6 +11,8 @@ constexpr size_t kNavKeyCount = 5;
 constexpr uint32_t kSpecialKeyBase = 0x200000U;
 constexpr uint32_t kKeyPrintScreen = kSpecialKeyBase | 18U;
 constexpr uint32_t kKeyHelp = kSpecialKeyBase | 19U;
+// Hold time before a consumed key is delivered again as a long press.
+constexpr uint32_t kLongPressMs = 700;
 
 using KeyReleaseListener = void (*)(uint32_t key, const char* key_name, void* user_data);
 using GlobalKeyListener = bool (*)(uint32_t key,
@@ -28,5 +30,7 @@ void clear_key_release_listener(KeyReleaseListener listener, void* user_data);
 void set_global_key_listener(GlobalKeyListener listener, void* user_data);
 void clear_global_key_listener(GlobalKeyListener listener, void* user_data);
 const char* describe_key(uint32_t key);
+// Milliseconds the current key has been held, or 0 when no key is down.
+uint32_t held_key_elapsed_ms();
 
 } // namespace platform

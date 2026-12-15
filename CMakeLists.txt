@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.31)
 
-project(fido-bt-scanner VERSION 0.2.1 LANGUAGES C CXX)
+project(fido-bt-scanner VERSION 0.5.0 LANGUAGES C CXX)
 
 # libcamera 0.8 headers require C++20 (std::span). Keep 20 for all targets.
 set(CMAKE_CXX_STANDARD 20)

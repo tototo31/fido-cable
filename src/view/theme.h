@@ -30,7 +30,12 @@ struct ThemePalette {
     lv_color_t error;
 };
 
-ThemePalette palette(bool dark_mode);
-void apply_lvgl_theme(lv_display_t* display, bool dark_mode, const lv_font_t* font = LV_FONT_DEFAULT);
+constexpr int kAccentCount = 6;
+
+ThemePalette palette(bool dark_mode, int accent = 0);
+void apply_lvgl_theme(lv_display_t* display,
+                      bool dark_mode,
+                      const lv_font_t* font = LV_FONT_DEFAULT,
+                      int accent = 0);
 
 } // namespace view

@@ -73,7 +73,6 @@ PcscMonitor::PcscMonitor() {
 #else
     latest_.availability = PcscAvailability::DaemonDown;
     latest_.detail = "starting";
-    thread_ = std::thread([this] { thread_main(); });
 #endif
 }
 
@@ -81,10 +80,24 @@ PcscMonitor::~PcscMonitor() {
     shutdown();
 }
 
+void PcscMonitor::start() {
+#if !USE_DESKTOP && defined(HAVE_PCSCLITE) && HAVE_PCSCLITE
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (stop_ || thread_.joinable()) {
+        return;
+    }
+    thread_ = std::thread([this] { thread_main(); });
+#else
+    return;
+#endif
+}
+
 void PcscMonitor::shutdown() {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         stop_ = true;
+        snapshot_handler_ = nullptr;
+        snapshot_user_ = nullptr;
         interrogate_handler_ = nullptr;
         interrogate_user_ = nullptr;
     }
@@ -94,14 +107,21 @@ void PcscMonitor::shutdown() {
     }
 }
 
+void PcscMonitor::set_snapshot_handler(PcscSnapshotHandler handler, void* user) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    snapshot_handler_ = handler;
+    snapshot_user_ = user;
+}
+
 void PcscMonitor::set_interrogate_handler(PcscInterrogateHandler handler, void* user) {
     std::lock_guard<std::mutex> lock(mutex_);
     interrogate_handler_ = handler;
     interrogate_user_ = user;
 }
 
-void PcscMonitor::request_interrogate() {
+void PcscMonitor::request_interrogate(const std::string& reader_name) {
 #if USE_DESKTOP || !defined(HAVE_PCSCLITE) || !HAVE_PCSCLITE
+    (void)reader_name;
     return;
 #else
     {
@@ -110,6 +130,7 @@ void PcscMonitor::request_interrogate() {
             return;
         }
         interrogate_requested_ = true;
+        interrogate_reader_ = reader_name;
     }
     cv_.notify_all();
 #endif
@@ -118,6 +139,25 @@ void PcscMonitor::request_interrogate() {
 PcscSnapshot PcscMonitor::snapshot() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return latest_;
+}
+
+bool PcscMonitor::store_snapshot(PcscSnapshot snap) {
+    PcscSnapshotHandler handler = nullptr;
+    void* user = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (stop_) {
+            return false;
+        }
+        snap.generation = ++generation_;
+        latest_ = std::move(snap);
+        handler = snapshot_handler_;
+        user = snapshot_user_;
+    }
+    if (handler) {
+        handler(user);
+    }
+    return true;
 }
 
 void PcscMonitor::thread_main() {
@@ -139,15 +179,12 @@ void PcscMonitor::thread_main() {
             snap.detail = "query failed";
         }
 
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (stop_) {
-                break;
-            }
-            latest_ = std::move(snap);
+        if (!store_snapshot(std::move(snap))) {
+            break;
         }
 
         bool want_interrogate = false;
+        std::string preferred_reader;
         {
             std::unique_lock<std::mutex> lock(mutex_);
             cv_.wait_for(lock, std::chrono::seconds(1), [this] {
@@ -158,12 +195,16 @@ void PcscMonitor::thread_main() {
             }
             want_interrogate = interrogate_requested_;
             interrogate_requested_ = false;
+            if (want_interrogate) {
+                preferred_reader = interrogate_reader_;
+                interrogate_reader_.clear();
+            }
         }
         if (!want_interrogate) {
             continue;
         }
 
-        PcscInterrogation result = interrogate_present_card();
+        PcscInterrogation result = interrogate_present_card(preferred_reader);
         PcscInterrogateHandler handler = nullptr;
         void* user = nullptr;
         {
@@ -305,7 +346,12 @@ PcscSnapshot PcscMonitor::query_once() {
 
     snap.detail = "up";
     for (size_t i = 0; i < names.size(); ++i) {
-        snap.readers.push_back(PcscReader{names[i], card_state(states[i].dwEventState)});
+        PcscReader reader{names[i], card_state(states[i].dwEventState), {}};
+        const pcsc_dword atr_len = states[i].cbAtr;
+        if (atr_len > 0 && atr_len <= static_cast<pcsc_dword>(PCSC_MAX_ATR_SIZE)) {
+            reader.atr.assign(states[i].rgbAtr, states[i].rgbAtr + atr_len);
+        }
+        snap.readers.push_back(std::move(reader));
     }
     return snap;
 #else
@@ -315,15 +361,14 @@ PcscSnapshot PcscMonitor::query_once() {
 #endif
 }
 
-PcscInterrogation PcscMonitor::interrogate_present_card() {
+PcscInterrogation PcscMonitor::interrogate_present_card(const std::string& preferred_reader) {
     PcscInterrogation out;
 #if !USE_DESKTOP && defined(HAVE_PCSCLITE) && HAVE_PCSCLITE
     const PcscSnapshot snap = query_once();
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (!stop_) {
-            latest_ = snap;
-        }
+    if (!store_snapshot(snap)) {
+        out.status = PcscInterrogation::Status::Error;
+        out.detail = "stopped";
+        return out;
     }
     if (snap.availability != PcscAvailability::Ready) {
         out.status = PcscInterrogation::Status::Error;
@@ -333,13 +378,29 @@ PcscInterrogation PcscMonitor::interrogate_present_card() {
 
     const PcscReader* chosen = nullptr;
     bool mute = false;
-    for (const PcscReader& reader : snap.readers) {
-        if (reader.state == PcscCardState::Present) {
-            chosen = &reader;
-            break;
+    if (!preferred_reader.empty()) {
+        for (const PcscReader& reader : snap.readers) {
+            if (reader.name != preferred_reader) {
+                continue;
+            }
+            if (reader.state == PcscCardState::Present) {
+                chosen = &reader;
+                break;
+            }
+            if (reader.state == PcscCardState::Mute) {
+                mute = true;
+            }
         }
-        if (reader.state == PcscCardState::Mute) {
-            mute = true;
+    }
+    if (!chosen && !mute) {
+        for (const PcscReader& reader : snap.readers) {
+            if (reader.state == PcscCardState::Present) {
+                chosen = &reader;
+                break;
+            }
+            if (reader.state == PcscCardState::Mute) {
+                mute = true;
+            }
         }
     }
     if (!chosen) {
@@ -420,6 +481,7 @@ PcscInterrogation PcscMonitor::interrogate_present_card() {
     out.atr.assign(atr, atr + atr_len);
     return out;
 #else
+    (void)preferred_reader;
     out.status = PcscInterrogation::Status::Unsupported;
     out.detail = "unavailable";
     return out;

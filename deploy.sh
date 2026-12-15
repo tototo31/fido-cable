@@ -5,7 +5,7 @@ WORKFLOW_PRESET="${WORKFLOW_PRESET:-cp0-cross-package}"
 REMOTE_USER="${REMOTE_USER:-}"
 REMOTE_HOST="${REMOTE_HOST:-}"
 REMOTE_DIR="${REMOTE_DIR:-/home/${REMOTE_USER}}"
-PACKAGE_GLOB="${PACKAGE_GLOB:-dist/FIDO Scanner_*_arm64.deb}"
+PACKAGE_GLOB="${PACKAGE_GLOB:-dist/Fido CaBLE_*_arm64.deb}"
 
 log() {
   printf '\n==> %s\n' "$*"
@@ -15,7 +15,7 @@ log "Workflow: cmake --workflow --preset ${WORKFLOW_PRESET}"
 cmake --workflow --preset "${WORKFLOW_PRESET}"
 
 shopt -s nullglob
-packages=( ${PACKAGE_GLOB} )
+mapfile -t packages < <(compgen -G "${PACKAGE_GLOB}" || true)
 shopt -u nullglob
 
 if (( ${#packages[@]} == 0 )); then

@@ -56,7 +56,21 @@ void Toast::build() {
     lv_obj_set_style_text_font(label_, font_, 0);
     lv_obj_center(label_);
 
+    progress_ = lv_bar_create(core_obj_);
+    lv_bar_set_range(progress_, 0, 1000);
+    lv_bar_set_value(progress_, 0, LV_ANIM_OFF);
+    lv_obj_set_height(progress_, 8);
+    lv_obj_set_style_radius(progress_, 3, LV_PART_MAIN);
+    lv_obj_set_style_radius(progress_, 3, LV_PART_INDICATOR);
+    lv_obj_set_style_pad_all(progress_, 0, LV_PART_MAIN);
+    lv_obj_clear_flag(progress_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(progress_, LV_OBJ_FLAG_HIDDEN);
+
     lv_subject_add_observer_obj(view_model_.dark_mode_subject(),
+                                theme_observer_cb,
+                                core_obj_,
+                                this);
+    lv_subject_add_observer_obj(view_model_.accent_subject(),
                                 theme_observer_cb,
                                 core_obj_,
                                 this);
@@ -102,6 +116,7 @@ void Toast::show_highlighted(const std::string& prefix,
 }
 
 void Toast::show_current_message(uint32_t duration_ms, bool persistent) {
+    clear_hold_progress();
     update_size();
     apply_theme();
     lv_obj_move_foreground(core_obj_);
@@ -165,7 +180,36 @@ void Toast::show_persistent_highlighted(const std::string& prefix,
     show_current_message(0, true);
 }
 
+void Toast::set_hold_progress(uint32_t elapsed_ms, uint32_t threshold_ms) {
+    if (!core_obj_ || !progress_) {
+        return;
+    }
+
+    const bool was_enabled = progress_enabled_;
+    progress_enabled_ = true;
+    lv_obj_remove_flag(progress_, LV_OBJ_FLAG_HIDDEN);
+
+    const uint32_t span = threshold_ms == 0 ? 1 : threshold_ms;
+    const uint32_t clamped = elapsed_ms > span ? span : elapsed_ms;
+    const auto value = static_cast<int32_t>((static_cast<uint64_t>(clamped) * 1000ULL) / span);
+    lv_bar_set_value(progress_, value, LV_ANIM_OFF);
+    if (!was_enabled) {
+        update_size();
+        apply_theme();
+    }
+}
+
+void Toast::clear_hold_progress() {
+    progress_enabled_ = false;
+    if (!progress_) {
+        return;
+    }
+    lv_bar_set_value(progress_, 0, LV_ANIM_OFF);
+    lv_obj_add_flag(progress_, LV_OBJ_FLAG_HIDDEN);
+}
+
 void Toast::hide() {
+    clear_hold_progress();
     if (hide_timer_) {
         lv_timer_pause(hide_timer_);
     }
@@ -188,7 +232,7 @@ void Toast::update_label_text() {
         return;
     }
 
-    const auto colors = view::palette(view_model_.is_dark_mode());
+    const auto colors = view::palette(view_model_.is_dark_mode(), view_model_.accent());
     lv_color_t highlight_color = colors.primary;
     if (tone_ == ToastTone::Success) {
         highlight_color = colors.success;
@@ -233,8 +277,11 @@ void Toast::update_size() {
         config_.min_width,
         max_width);
     const int32_t text_height = scroll_ ? lv_font_get_line_height(font_) : text_size.y;
-    const int32_t toast_height =
-        std::max<int32_t>(config_.min_height, text_height + config_.vertical_padding * 2);
+    constexpr int32_t kProgressHeight = 8;
+    constexpr int32_t kProgressGap = 6;
+    const int32_t progress_block = progress_enabled_ ? kProgressHeight + kProgressGap : 0;
+    const int32_t toast_height = std::max<int32_t>(
+        config_.min_height, text_height + config_.vertical_padding * 2 + progress_block);
 
     lv_obj_set_width(label_, label_width);
     lv_obj_set_height(label_, LV_SIZE_CONTENT);
@@ -243,8 +290,25 @@ void Toast::update_size() {
     lv_obj_set_style_anim_duration(label_, scroll_ ? lv_anim_speed(22) : 0, 0);
     lv_obj_set_size(core_obj_, toast_width, toast_height);
     lv_obj_align(core_obj_, LV_ALIGN_BOTTOM_MID, 0, -config_.bottom_offset);
+    if (progress_) {
+        lv_obj_set_size(progress_,
+                        std::max<int32_t>(1, toast_width - config_.horizontal_padding * 2),
+                        kProgressHeight);
+    }
     update_label_text();
     lv_obj_update_layout(label_);
+    place_children();
+}
+
+void Toast::place_children() {
+    if (!label_) {
+        return;
+    }
+    if (progress_enabled_ && progress_) {
+        lv_obj_align(label_, LV_ALIGN_TOP_MID, 0, config_.vertical_padding);
+        lv_obj_align(progress_, LV_ALIGN_BOTTOM_MID, 0, -config_.vertical_padding);
+        return;
+    }
     lv_obj_center(label_);
 }
 
@@ -253,13 +317,27 @@ void Toast::apply_theme() {
         return;
     }
 
-    const auto colors = view::palette(view_model_.is_dark_mode());
+    const auto colors = view::palette(view_model_.is_dark_mode(), view_model_.accent());
     lv_obj_set_style_bg_color(core_obj_, colors.button, 0);
     lv_obj_set_style_shadow_color(core_obj_, lv_color_black(), 0);
     lv_obj_set_style_text_color(label_, colors.text, 0);
+    if (progress_) {
+        lv_color_t indicator = colors.primary;
+        if (tone_ == ToastTone::Success) {
+            indicator = colors.success;
+        } else if (tone_ == ToastTone::Warning) {
+            indicator = colors.warning;
+        } else if (tone_ == ToastTone::Error) {
+            indicator = colors.error;
+        }
+        lv_obj_set_style_bg_color(progress_, colors.border, LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(progress_, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(progress_, indicator, LV_PART_INDICATOR);
+        lv_obj_set_style_bg_opa(progress_, LV_OPA_COVER, LV_PART_INDICATOR);
+    }
     update_label_text();
     lv_obj_update_layout(label_);
-    lv_obj_center(label_);
+    place_children();
 }
 
 void Toast::hide_timer_cb(lv_timer_t* timer) {

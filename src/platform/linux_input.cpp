@@ -36,8 +36,6 @@ void* key_release_listener_user_data = nullptr;
 GlobalKeyListener global_key_listener = nullptr;
 void* global_key_listener_user_data = nullptr;
 
-constexpr uint32_t kLongPressMs = 700;
-
 #if !USE_DESKTOP
 struct EvdevKeypad {
     int fd{-1};
@@ -439,6 +437,13 @@ void discover_keypads(lv_display_t* display) {
 #endif
 
 } // namespace
+
+uint32_t held_key_elapsed_ms() {
+    if (pressed_key == 0) {
+        return 0;
+    }
+    return lv_tick_elaps(press_started_at);
+}
 
 void init_key_input(lv_display_t* display) {
 #if !USE_DESKTOP

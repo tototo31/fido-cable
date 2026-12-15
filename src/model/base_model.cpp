@@ -21,7 +21,7 @@ const char* BaseModel::app_title() const {
     case AppPage::Card:
         return "Card";
     }
-    return "FIDO Scanner";
+    return "Fido CaBLE";
 }
 
 bool BaseModel::dark_mode() const {
@@ -34,6 +34,18 @@ void BaseModel::set_dark_mode(bool enabled) {
 
 void BaseModel::toggle_dark_mode() {
     dark_mode_ = !dark_mode_;
+}
+
+int BaseModel::accent() const {
+    return accent_;
+}
+
+void BaseModel::set_accent(int index) {
+    accent_ = index < 0 ? 0 : index;
+}
+
+void BaseModel::cycle_accent() {
+    accent_ += 1;
 }
 
 AppPage BaseModel::current_page() const {

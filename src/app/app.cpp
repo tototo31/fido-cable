@@ -60,9 +60,13 @@ void quit_requested_observer(lv_observer_t* observer, lv_subject_t* subject) {
     }
 }
 
-struct DarkModePersistence {
+struct ThemePersistence {
     std::string config_path;
     bool last_dark_mode;
+    int last_accent;
+    viewmodel::BaseViewModel* view_model;
+    lv_display_t* display;
+    const lv_font_t* font;
 };
 
 std::string writable_config_path() {
@@ -85,24 +89,33 @@ std::string writable_config_path() {
 #endif
 }
 
-void persist_dark_mode_observer(lv_observer_t* observer, lv_subject_t* subject) {
-    auto* persistence = static_cast<DarkModePersistence*>(lv_observer_get_user_data(observer));
-    if (!persistence) {
+void persist_theme_observer(lv_observer_t* observer, lv_subject_t*) {
+    auto* persistence = static_cast<ThemePersistence*>(lv_observer_get_user_data(observer));
+    if (!persistence || !persistence->view_model) {
         return;
     }
-    const bool dark_mode = lv_subject_get_int(subject) != 0;
-    if (dark_mode == persistence->last_dark_mode) {
+
+    const bool dark_mode = persistence->view_model->is_dark_mode();
+    const int accent = persistence->view_model->accent();
+    view::apply_lvgl_theme(persistence->display,
+                           dark_mode,
+                           persistence->font ? persistence->font : LV_FONT_DEFAULT,
+                           accent);
+    if (dark_mode == persistence->last_dark_mode && accent == persistence->last_accent) {
         return;
     }
     persistence->last_dark_mode = dark_mode;
+    persistence->last_accent = accent;
 
     ApplicationConfig config;
     config.dark_mode = dark_mode;
+    config.accent = accent;
     std::string error;
     if (save_application_config(persistence->config_path, config, error)) {
-        LOG_INFO("saved config: {} (dark_mode={})",
+        LOG_INFO("saved config: {} (dark_mode={} accent={})",
                  persistence->config_path,
-                 config.dark_mode ? "yes" : "no");
+                 config.dark_mode ? "yes" : "no",
+                 config.accent);
     } else {
         LOG_WARN("failed to save config {}: {}", persistence->config_path, error);
     }
@@ -121,6 +134,10 @@ public:
     }
 
     ~ShortcutController() {
+        if (exit_progress_timer_) {
+            lv_timer_delete(exit_progress_timer_);
+            exit_progress_timer_ = nullptr;
+        }
         platform::clear_key_release_listener(key_release_listener, this);
         platform::clear_global_key_listener(global_key_listener, this);
     }
@@ -168,6 +185,19 @@ private:
         }
 
         const auto page = view_model_.current_page();
+        if (page == model::AppPage::Keys && key == '7') {
+            if (long_pressed) {
+                if (theme_armed_ && !theme_held_) {
+                    theme_held_ = true;
+                    view_model_.toggle_dark_mode();
+                }
+            } else {
+                theme_armed_ = true;
+                theme_held_ = false;
+            }
+            return true;
+        }
+
         if (!long_pressed) {
             if (page == model::AppPage::Keys) {
                 // Cardputer printed arrows are F/Z/X/C; Fn+those emit LV arrow keys.
@@ -181,11 +211,8 @@ private:
                     view_model_.select_next_device();
                     return true;
                 }
-                if (key == LV_KEY_ENTER || key == '\r' || key == '\n') {
-                    view_model_.open_selected_device();
-                    return true;
-                }
-                if (key == 's' || key == 'S') {
+                if (key == LV_KEY_ENTER || key == '\r' || key == '\n' || key == 's' ||
+                    key == 'S') {
                     view_model_.begin_scan();
                     return true;
                 }
@@ -206,6 +233,16 @@ private:
                     return true;
                 }
             } else if (page == model::AppPage::KeyDetail) {
+                if (key == LV_KEY_UP || key == LV_KEY_LEFT || key == 'f' || key == 'F' ||
+                    key == 'z' || key == 'Z') {
+                    view_model_.scroll_detail(-1);
+                    return true;
+                }
+                if (key == LV_KEY_DOWN || key == LV_KEY_RIGHT || key == 'x' || key == 'X' ||
+                    key == 'c' || key == 'C') {
+                    view_model_.scroll_detail(1);
+                    return true;
+                }
                 if (key == 'r' || key == 'R' || key == LV_KEY_ENTER || key == '\r' ||
                     key == '\n') {
                     view_model_.probe_selected_device();
@@ -241,29 +278,70 @@ private:
 
         if (long_pressed) {
             if (exit_key_pressed_ == key && exit_armed_) {
-                toast_->hide();
+                stop_exit_hold();
                 view_model_.request_quit();
             }
         } else {
             exit_key_pressed_ = key;
             exit_armed_ = page == model::AppPage::Keys;
             if (exit_armed_) {
+                const char* held = key == '4' ? "4" : "ESC";
                 toast_->show_persistent_highlighted("Hold ",
-                                                    "ESC",
+                                                    held,
                                                     " to exit",
                                                     view::widgets::ToastTone::Warning);
+                toast_->set_hold_progress(0, platform::kLongPressMs);
+                track_exit_hold();
             }
         }
         return true;
     }
 
+    void track_exit_hold() {
+        if (!exit_progress_timer_) {
+            exit_progress_timer_ = lv_timer_create(exit_progress_timer_cb, 30, this);
+            if (!exit_progress_timer_) {
+                return;
+            }
+        }
+        lv_timer_resume(exit_progress_timer_);
+        lv_timer_reset(exit_progress_timer_);
+    }
+
+    void stop_exit_hold() {
+        if (exit_progress_timer_) {
+            lv_timer_pause(exit_progress_timer_);
+        }
+        toast_->hide();
+    }
+
+    static void exit_progress_timer_cb(lv_timer_t* timer) {
+        auto* self = static_cast<ShortcutController*>(lv_timer_get_user_data(timer));
+        if (!self || !self->exit_armed_) {
+            if (self && self->exit_progress_timer_) {
+                lv_timer_pause(self->exit_progress_timer_);
+            }
+            return;
+        }
+        self->toast_->set_hold_progress(platform::held_key_elapsed_ms(), platform::kLongPressMs);
+    }
+
     void handle_release(uint32_t key) {
+        if (key == '7') {
+            if (theme_armed_ && !theme_held_) {
+                view_model_.cycle_accent();
+            }
+            theme_armed_ = false;
+            theme_held_ = false;
+            return;
+        }
+
         if (key != exit_key_pressed_) {
             return;
         }
 
         if (exit_armed_) {
-            toast_->hide();
+            stop_exit_hold();
         } else if (key == LV_KEY_ESC && view_model_.current_page() != model::AppPage::Keys) {
             if (view_model_.current_page() == model::AppPage::Session) {
                 view_model_.stop_hybrid_session();
@@ -296,8 +374,11 @@ private:
     viewmodel::BaseViewModel& view_model_;
     std::unique_ptr<view::widgets::Toast> toast_;
     std::unique_ptr<view::widgets::HelpPopup> help_popup_;
+    lv_timer_t* exit_progress_timer_{nullptr};
     uint32_t exit_key_pressed_{0};
     bool exit_armed_{false};
+    bool theme_armed_{false};
+    bool theme_held_{false};
 };
 
 #if !USE_DESKTOP
@@ -359,9 +440,11 @@ int Application::run() {
     std::string config_error;
     if (load_application_config(loaded_config_path, config, config_error)) {
         view_model.set_dark_mode(config.dark_mode);
-        LOG_INFO("loaded config: {} (dark_mode={})",
+        view_model.set_accent(config.accent);
+        LOG_INFO("loaded config: {} (dark_mode={} accent={})",
                  loaded_config_path,
-                 config.dark_mode ? "yes" : "no");
+                 config.dark_mode ? "yes" : "no",
+                 view_model.accent());
     } else {
         LOG_WARN("failed to load config {}: {}; using defaults", loaded_config_path, config_error);
     }
@@ -378,9 +461,8 @@ int Application::run() {
     }
 
     auto* standard_font = assets.load_standard_font(14);
-    view::apply_lvgl_theme(display,
-                           view_model.is_dark_mode(),
-                           standard_font ? standard_font : LV_FONT_DEFAULT);
+    const lv_font_t* theme_font = standard_font ? standard_font : LV_FONT_DEFAULT;
+    view::apply_lvgl_theme(display, view_model.is_dark_mode(), theme_font, view_model.accent());
 
 #if USE_DESKTOP
     simulator_frame.bind_dark_mode(view_model.dark_mode_subject());
@@ -390,10 +472,18 @@ int Application::run() {
     screen_manager.start();
     ShortcutController shortcuts(view_model, assets);
 
-    DarkModePersistence dark_mode_persistence{user_config_path, view_model.is_dark_mode()};
+    ThemePersistence theme_persistence{user_config_path,
+                                       view_model.is_dark_mode(),
+                                       view_model.accent(),
+                                       &view_model,
+                                       display,
+                                       theme_font};
     auto* dark_mode_observer = lv_subject_add_observer(view_model.dark_mode_subject(),
-                                                        persist_dark_mode_observer,
-                                                        &dark_mode_persistence);
+                                                        persist_theme_observer,
+                                                        &theme_persistence);
+    auto* accent_observer = lv_subject_add_observer(view_model.accent_subject(),
+                                                    persist_theme_observer,
+                                                    &theme_persistence);
 
     bool running = true;
     auto* quit_observer = lv_subject_add_observer(view_model.quit_requested_subject(),
@@ -413,6 +503,9 @@ int Application::run() {
 
     if (quit_observer) {
         lv_observer_remove(quit_observer);
+    }
+    if (accent_observer) {
+        lv_observer_remove(accent_observer);
     }
     if (dark_mode_observer) {
         lv_observer_remove(dark_mode_observer);

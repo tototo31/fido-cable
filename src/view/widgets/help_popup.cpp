@@ -10,8 +10,8 @@
 #include "base_viewmodel.h"
 #include "theme.h"
 
-#include <array>
 #include <cstddef>
+#include <iterator>
 
 namespace view::widgets {
 namespace {
@@ -20,20 +20,6 @@ struct HelpRow {
     const char* key;
     const char* action;
 };
-
-constexpr std::array<HelpRow, 5> kKeysRows = {{
-    {"HOLD ESC / 4", "Exit"},
-    {"F/X or arrows", "Select key"},
-    {"ENTER", "Key getInfo"},
-    {"S", "Scan browser QR"},
-    {"R", "Refresh USB keys"},
-}};
-
-constexpr std::array<HelpRow, 3> kSubRows = {{
-    {"ESC", "Back to keys"},
-    {"ENTER", "Action"},
-    {"R", "Refresh / retry"},
-}};
 
 } // namespace
 
@@ -85,11 +71,11 @@ void HelpPopup::build() {
 
     auto* rows = lv_obj_create(panel_);
     lv_obj_remove_style_all(rows);
-    lv_obj_set_size(rows, 268, 88);
-    lv_obj_align(rows, LV_ALIGN_TOP_MID, 0, 35);
+    lv_obj_set_size(rows, 268, 90);
+    lv_obj_align(rows, LV_ALIGN_TOP_MID, 0, 34);
     lv_obj_set_flex_flow(rows, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(rows, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    lv_obj_set_style_pad_row(rows, 1, 0);
+    lv_obj_set_style_pad_row(rows, 0, 0);
     lv_obj_clear_flag(rows, LV_OBJ_FLAG_SCROLLABLE);
 
     auto* key_font = assets_.load_standard_font(11);
@@ -97,17 +83,17 @@ void HelpPopup::build() {
     for (auto& widgets : rows_) {
         widgets.row = lv_obj_create(rows);
         lv_obj_remove_style_all(widgets.row);
-        lv_obj_set_size(widgets.row, LV_PCT(100), 16);
+        lv_obj_set_size(widgets.row, LV_PCT(100), 15);
         lv_obj_clear_flag(widgets.row, LV_OBJ_FLAG_SCROLLABLE);
 
         widgets.key = lv_label_create(widgets.row);
-        lv_obj_set_width(widgets.key, 82);
+        lv_obj_set_width(widgets.key, 96);
         lv_obj_set_style_text_font(widgets.key, key_font ? key_font : &lv_font_montserrat_12, 0);
         lv_obj_set_style_text_align(widgets.key, LV_TEXT_ALIGN_LEFT, 0);
         lv_obj_align(widgets.key, LV_ALIGN_LEFT_MID, 0, 0);
 
         widgets.action = lv_label_create(widgets.row);
-        lv_obj_set_width(widgets.action, 176);
+        lv_obj_set_width(widgets.action, 164);
         lv_obj_set_style_text_font(widgets.action,
                                    action_font ? action_font : &lv_font_montserrat_12,
                                    0);
@@ -124,6 +110,10 @@ void HelpPopup::build() {
     lv_obj_align(footer_, LV_ALIGN_BOTTOM_LEFT, 12, -7);
 
     lv_subject_add_observer_obj(view_model_.dark_mode_subject(),
+                                theme_observer_cb,
+                                core_obj_,
+                                this);
+    lv_subject_add_observer_obj(view_model_.accent_subject(),
                                 theme_observer_cb,
                                 core_obj_,
                                 this);
@@ -156,55 +146,118 @@ bool HelpPopup::visible() const {
 }
 
 void HelpPopup::update_rows(model::AppPage page) {
-    if (page == model::AppPage::Card) {
-        constexpr std::array<HelpRow, 3> kCardRows = {{
-            {"ESC", "Back to readers"},
-            {"F/X", "Scroll"},
-            {"R / ENTER", "Read again"},
-        }};
-        lv_label_set_text(page_badge_, "CARD");
+    auto fill = [this](const char* badge, const HelpRow* rows, std::size_t count) {
+        lv_label_set_text(page_badge_, badge);
         for (std::size_t i = 0; i < rows_.size(); ++i) {
-            const bool row_visible = i < kCardRows.size();
+            const bool row_visible = i < count;
             if (!row_visible) {
                 lv_obj_add_flag(rows_[i].row, LV_OBJ_FLAG_HIDDEN);
                 continue;
             }
             lv_obj_remove_flag(rows_[i].row, LV_OBJ_FLAG_HIDDEN);
-            lv_label_set_text(rows_[i].key, kCardRows[i].key);
-            lv_label_set_text(rows_[i].action, kCardRows[i].action);
+            lv_label_set_text(rows_[i].key, rows[i].key);
+            lv_label_set_text(rows_[i].action, rows[i].action);
         }
+    };
+
+    if (page == model::AppPage::Card) {
+        const HelpRow rows[] = {
+            {"ESC", "Back"},
+            {"F/X", "Scroll"},
+            {"ENTER / R", "Read again"},
+        };
+        fill("CARD", rows, std::size(rows));
+        return;
+    }
+    if (page == model::AppPage::KeyDetail) {
+        const HelpRow rows[] = {
+            {"ESC", "Back"},
+            {"F/X", "Scroll"},
+            {"ENTER", "Probe again"},
+            {"R", "Retry"},
+        };
+        fill("INFO", rows, std::size(rows));
+        return;
+    }
+    if (page == model::AppPage::Scan) {
+        const HelpRow rows[] = {
+            {"ESC", "Cancel scan"},
+        };
+        fill("SCAN", rows, std::size(rows));
+        return;
+    }
+    if (page == model::AppPage::Session) {
+        if (view_model_.cable_session().awaiting_pin()) {
+            const HelpRow rows[] = {
+                {"ESC", "Clear PIN"},
+                {"ENTER", "Submit PIN"},
+                {"BKSP", "Delete digit"},
+            };
+            fill("PIN", rows, std::size(rows));
+            return;
+        }
+        const HelpRow rows[] = {
+            {"ESC", "Back"},
+            {"ENTER", "Proxy getInfo"},
+            {"R", "Restart"},
+        };
+        fill("SESSION", rows, std::size(rows));
         return;
     }
 
-    const bool home = page == model::AppPage::Keys;
-    lv_label_set_text(page_badge_, home ? "KEYS" : "FLOW");
-    for (std::size_t i = 0; i < rows_.size(); ++i) {
-        const bool row_visible = home ? i < kKeysRows.size() : i < kSubRows.size();
-        if (!row_visible) {
-            lv_obj_add_flag(rows_[i].row, LV_OBJ_FLAG_HIDDEN);
-            continue;
-        }
-        lv_obj_remove_flag(rows_[i].row, LV_OBJ_FLAG_HIDDEN);
-        const char* key = home ? kKeysRows[i].key : kSubRows[i].key;
-        const char* action = home ? kKeysRows[i].action : kSubRows[i].action;
-        if (home && view_model_.showing_pcsc() && view_model_.pcsc_available() && i == 2) {
-            key = "8";
-            action = "Read card";
-        }
-        if (home && i == 4 && view_model_.pcsc_available()) {
-            key = "5";
-            action = view_model_.showing_pcsc() ? "Show USB keys" : "Show PC/SC";
-        }
-        lv_label_set_text(rows_[i].key, key);
-        lv_label_set_text(rows_[i].action, action);
+    if (view_model_.showing_pcsc() && view_model_.pcsc_available()) {
+        const HelpRow rows[] = {
+            {"4 / ESC", "Hold to exit"},
+            {"6 / ENTER", "Scan QR"},
+            {"5", "USB keys"},
+            {"8", "Read card"},
+            {"7", "Color, hold mode"},
+            {"R", "Refresh"},
+        };
+        fill("READERS", rows, std::size(rows));
+        return;
     }
+    if (view_model_.card_row_selected()) {
+        const HelpRow rows[] = {
+            {"4 / ESC", "Hold to exit"},
+            {"F/X", "Select"},
+            {"6 / ENTER", "Scan QR"},
+            {"8", "Read card"},
+            {"7", "Color, hold mode"},
+            {view_model_.pcsc_available() ? "5" : "R",
+             view_model_.pcsc_available() ? "Readers" : "Refresh"},
+        };
+        fill("KEYS", rows, std::size(rows));
+        return;
+    }
+    if (view_model_.pcsc_available()) {
+        const HelpRow rows[] = {
+            {"4 / ESC", "Hold to exit"},
+            {"F/X", "Select key or card"},
+            {"6 / ENTER", "Scan QR"},
+            {"8", "Key info"},
+            {"7", "Color, hold mode"},
+            {"5", "Readers"},
+        };
+        fill("KEYS", rows, std::size(rows));
+        return;
+    }
+    const HelpRow rows[] = {
+        {"4 / ESC", "Hold to exit"},
+        {"F/X", "Select key"},
+        {"6 / ENTER", "Scan QR"},
+        {"8", "Key info"},
+        {"7", "Color, hold mode"},
+        {"R", "Refresh"},
+    };
+    fill("KEYS", rows, std::size(rows));
 }
 
 void HelpPopup::apply_theme() {
     if (!panel_) {
         return;
     }
-    const auto colors = view::palette(view_model_.is_dark_mode());
+    const auto colors = view::palette(view_model_.is_dark_mode(), view_model_.accent());
     lv_obj_set_style_bg_color(panel_, colors.surface, 0);
     lv_obj_set_style_border_color(panel_, colors.border, 0);
     lv_obj_set_style_shadow_color(panel_, lv_color_black(), 0);

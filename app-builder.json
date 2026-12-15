@@ -1,7 +1,7 @@
 {
-  "app_name": "FIDO Scanner",
+  "app_name": "Fido CaBLE",
   "package_name": "fido-bt-scanner",
-  "version": "0.2.1",
+  "version": "0.5.0",
   "description": "Scan browser hybrid passkey QR codes and proxy CTAP2 to a USB FIDO key",
 
   "store": {

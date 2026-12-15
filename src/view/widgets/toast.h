@@ -61,13 +61,17 @@ public:
                                      const std::string& highlighted,
                                      const std::string& suffix,
                                      ToastTone tone = ToastTone::Default);
+    // Shows a bar under the message. elapsed_ms fills toward threshold_ms.
+    void set_hold_progress(uint32_t elapsed_ms, uint32_t threshold_ms);
     void hide();
     bool visible() const;
 
 private:
     void show_current_message(uint32_t duration_ms, bool persistent);
+    void clear_hold_progress();
     void update_label_text();
     void update_size();
+    void place_children();
     void apply_theme();
     static void hide_timer_cb(lv_timer_t* timer);
     static void theme_observer_cb(lv_observer_t* observer, lv_subject_t* subject);
@@ -80,7 +84,9 @@ private:
     std::string highlighted_;
     std::string suffix_;
     bool scroll_{false};
+    bool progress_enabled_{false};
     lv_obj_t* label_{nullptr};
+    lv_obj_t* progress_{nullptr};
     const lv_font_t* font_{nullptr};
     lv_timer_t* hide_timer_{nullptr};
 };

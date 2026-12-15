@@ -140,6 +140,14 @@ bool CableSession::awaiting_pin() const {
     return awaiting_pin_;
 }
 
+int CableSession::pin_length() const {
+    std::lock_guard lock(mutex_);
+    if (!awaiting_pin_) {
+        return -1;
+    }
+    return static_cast<int>(pin_buffer_.size());
+}
+
 void CableSession::clear_pin_buffer() {
     std::lock_guard lock(mutex_);
     secure_clear_string(pin_buffer_);

@@ -2,6 +2,9 @@
 
 #include "asset_manager.h"
 #include "bindings.h"
+#include "theme.h"
+
+#include <string>
 
 namespace screen {
 
@@ -18,14 +21,20 @@ void KeysScreen::build_content(lv_obj_t* content) {
     lv_obj_align(status_, LV_ALIGN_TOP_LEFT, 8, 4);
     reactive::bind_theme(status_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
 
-    list_ = lv_label_create(content);
-    lv_label_bind_text(list_, view_model().device_list_subject(), nullptr);
-    auto* list_font = assets().load_standard_font(12, app::StandardFontWeight::Regular);
-    lv_obj_set_style_text_font(list_, list_font ? list_font : &lv_font_montserrat_12, 0);
-    lv_label_set_long_mode(list_, LV_LABEL_LONG_CLIP);
-    lv_obj_set_size(list_, 304, 72);
-    lv_obj_align(list_, LV_ALIGN_TOP_LEFT, 8, 20);
-    reactive::bind_theme(list_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
+    list_ = lv_obj_create(content);
+    lv_obj_remove_style_all(list_);
+    lv_obj_set_size(list_, 304, 76);
+    lv_obj_align(list_, LV_ALIGN_TOP_LEFT, 8, 18);
+    lv_obj_set_flex_flow(list_, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(list_, 1, 0);
+    lv_obj_set_scroll_dir(list_, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(list_, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_flag(list_, LV_OBJ_FLAG_SCROLLABLE);
+    reactive::observe_obj(list_, view_model().device_list_subject(), list_changed_cb, this);
+    reactive::observe_obj(list_, view_model().selected_index_subject(), list_changed_cb, this);
+    reactive::observe_obj(list_, view_model().dark_mode_subject(), list_changed_cb, this);
+    reactive::observe_obj(list_, view_model().accent_subject(), list_changed_cb, this);
+    rebuild_list();
 
     pcsc_ = lv_label_create(content);
     lv_label_bind_text(pcsc_, view_model().pcsc_status_subject(), nullptr);
@@ -45,6 +54,7 @@ void KeysScreen::build_content(lv_obj_t* content) {
 
     reactive::observe_obj(content, view_model().show_pcsc_subject(), source_changed_cb, this);
     reactive::observe_obj(content, view_model().pcsc_available_subject(), source_changed_cb, this);
+    reactive::observe_obj(content, view_model().card_row_subject(), source_changed_cb, this);
     apply_source();
 }
 
@@ -54,17 +64,98 @@ void KeysScreen::apply_source() {
         lv_obj_add_flag(status_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(list_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(pcsc_, LV_OBJ_FLAG_HIDDEN);
-        lv_label_set_text(hint_, "5=USB keys  8=read card");
+        lv_label_set_text(hint_, "5=USB keys  6=scan  7=color  8=read");
         return;
     }
 
     lv_obj_remove_flag(status_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_remove_flag(list_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(pcsc_, LV_OBJ_FLAG_HIDDEN);
-    if (view_model().pcsc_available()) {
-        lv_label_set_text(hint_, "5=PC/SC  F/X=select  Enter=info  S=scan");
+    if (view_model().card_row_selected()) {
+        lv_label_set_text(hint_, "5=PC/SC  F/X=select  6=scan  7=color");
+    } else if (view_model().pcsc_available()) {
+        lv_label_set_text(hint_, "5=PC/SC  F/X=select  6=scan  7=color");
     } else {
-        lv_label_set_text(hint_, "F/X=select  Enter=info  S=scan");
+        lv_label_set_text(hint_, "F/X=select  6=scan  7=color");
+    }
+}
+
+void KeysScreen::rebuild_list() {
+    if (!list_ || !lv_obj_is_valid(list_)) {
+        return;
+    }
+
+    lv_obj_clean(list_);
+    const char* raw = lv_subject_get_string(view_model().device_list_subject());
+    const std::string text = raw ? raw : "";
+    if (text.empty()) {
+        return;
+    }
+
+    const int selected = lv_subject_get_int(view_model().selected_index_subject());
+    const bool dark = view_model().is_dark_mode();
+    const auto colors = view::palette(dark, view_model().accent());
+    const lv_color_t on_primary = dark ? colors.background : lv_color_white();
+    const lv_font_t* font = assets().load_standard_font(12, app::StandardFontWeight::Regular);
+    if (!font) {
+        font = &lv_font_montserrat_12;
+    }
+
+    lv_obj_t* selected_row = nullptr;
+    int index = 0;
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        const std::size_t end = text.find('\n', start);
+        const std::size_t stop = end == std::string::npos ? text.size() : end;
+        std::string line = text.substr(start, stop - start);
+        const bool placeholder = line == "(none)";
+        if (!line.empty() && (line[0] == '>' || line[0] == ' ')) {
+            line.erase(0, 1);
+        }
+
+        auto* row = lv_obj_create(list_);
+        lv_obj_remove_style_all(row);
+        lv_obj_set_width(row, LV_PCT(100));
+        lv_obj_set_height(row, lv_font_get_line_height(font) + 4);
+        lv_obj_set_style_radius(row, 4, 0);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_CLICKABLE);
+
+        auto* label = lv_label_create(row);
+        lv_label_set_text(label, line.c_str());
+        lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+        lv_obj_set_width(label, 292);
+        lv_obj_set_style_text_font(label, font, 0);
+        lv_obj_align(label, LV_ALIGN_LEFT_MID, 6, 0);
+
+        const bool is_selected = !placeholder && index == selected;
+        if (is_selected) {
+            lv_obj_set_style_bg_color(row, colors.primary, 0);
+            lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
+            lv_obj_set_style_text_color(label, on_primary, 0);
+            selected_row = row;
+        } else {
+            lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
+            lv_obj_set_style_text_color(label, colors.text, 0);
+        }
+
+        if (end == std::string::npos) {
+            break;
+        }
+        start = end + 1;
+        ++index;
+    }
+
+    if (selected_row) {
+        lv_obj_scroll_to_view(selected_row, LV_ANIM_OFF);
+    }
+}
+
+void KeysScreen::list_changed_cb(lv_observer_t* observer, lv_subject_t* subject) {
+    LV_UNUSED(subject);
+    auto* screen = static_cast<KeysScreen*>(lv_observer_get_user_data(observer));
+    if (screen) {
+        screen->rebuild_list();
     }
 }
 

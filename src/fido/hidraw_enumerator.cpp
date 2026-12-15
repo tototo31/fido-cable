@@ -171,6 +171,7 @@ HidDeviceInfo device_from_hidraw(const fs::path& hidraw_sys) {
     if (info.product.empty()) {
         info.product = "FIDO Key";
     }
+    info.virtual_bridge = info.product == "pcsc-fido virtual NFC bridge";
     return info;
 }
 

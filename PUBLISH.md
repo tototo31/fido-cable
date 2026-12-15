@@ -9,7 +9,7 @@ Portal: <https://dev.cardputer.cc/#/upload>
 
 - Debian package path: TODO
 - Package: `fido-bt-scanner`
-- Version: `0.2.1`
+- Version: `0.5.0`
 - Architecture: `arm64`
 - Maintainer: TODO
 - APPLaunch desktop path: `/usr/share/APPLaunch/applications/fido-bt-scanner.desktop`
@@ -23,7 +23,7 @@ Portal: <https://dev.cardputer.cc/#/upload>
 
 ## Listing
 
-- Application name: `FIDO Scanner`
+- Application name: `Fido CaBLE`
 - One-line summary (maximum 80 characters): `Hybrid passkey QR scanner with USB hidraw CTAP proxy`
 - Description: `Acts as the authenticator-side hybrid (caBLE/PXP) bridge on Cardputer Zero: scan the browser QR with the camera, then proxy CTAP2 requests to a physical security key attached over USB hidraw.`
 - Categories (maximum 6): `Tools`, `Security`

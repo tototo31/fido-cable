@@ -1,23 +1,5 @@
-<p align="center">
-  <picture>
-    <source
-      media="(prefers-color-scheme: dark)"
-      srcset="./screenshot/app-simulator-dark-darwin.png"
-    />
-    <source
-      media="(prefers-color-scheme: light)"
-      srcset="./screenshot/app-simulator-light-darwin.png"
-    />
-  <img
-    src="./screenshot/app-simulator-light-darwin.png"
-    alt="CardputerZero Template running in the desktop simulator"
-    width="315"
-  />
-  </picture>
-</p>
-
 <div align="center">
-    <h1>FIDO Scanner</h1>
+    <h1>Fido CaBLE</h1>
 </div>
 
 <div align="center">
@@ -25,7 +7,7 @@
 </div>
 
 <p align="center" style="margin: 20px 0; display: flex; justify-content: center; flex-wrap: wrap; gap: 12px;">
-  <img src="https://img.shields.io/badge/SDL3-173B73?style=flat-square&logo=sdl&logoColor=white" alt="SDL3" />
+  <img src="https://img.shields.io/badge/SDL2-173B73?style=flat-square&logo=sdl&logoColor=white" alt="SDL2" />
   <img src="https://img.shields.io/badge/CMake-064F8C?style=flat-square&logo=cmake&logoColor=white" alt="CMake" />
   <img src="https://img.shields.io/badge/LVGL-2A9FD6?style=flat-square&logo=lvgl&logoColor=white" alt="LVGL" />
   <img src="https://img.shields.io/badge/Raspberry%20Pi-A22846?style=flat-square&logo=raspberrypi&logoColor=white" alt="Raspberry Pi" />
@@ -53,17 +35,18 @@ MVVM layout matches the Cardputer Zero Template (`src/app`, `model`, `viewmodel`
 
 Screens:
 
-- **Keys**: list hidraw FIDO devices (mock key on desktop). When PC/SC is up, key `5` switches that list with the CCID reader list. On the reader list, key `8` opens a card screen and reads the first card's ATR and protocol. `F`/`X` scroll that screen.
-- **Card**: ATR and protocol for the first inserted card. `ESC` returns to the reader list.
-- **Key Info**: CTAPHID getInfo details.
-- **Scan QR**: camera preview + FIDO URI decode.
-- **Hybrid**: session status; Enter proxies getInfo through the USB key.
+- **Keys**: USB hidraw FIDO keys. A present or mute PC/SC card is an extra row on the same list. `F`/`X` move the selection. `Enter`, `S`, or key `6` starts the QR scanner. Key `8` opens Key Info for the selected key, or reads the selected card. Hold `4` or `ESC` to exit. `Fn+H` opens keyboard help.
+- **Readers**: key `5`, when `pcscd` is available, replaces the key list with the CCID reader list. Key `5` returns to the USB keys. Key `8` reads a card. `R` refreshes.
+- **Card**: ATR and T=0 or T=1 protocol for the selected card. `F`/`X` scroll. `Enter` or `R` reads again. `ESC` returns to Keys.
+- **Key Info**: CTAPHID `getInfo` for the selected key. `F`/`X` scroll. `Enter` probes again. `R` retries. `ESC` returns to Keys.
+- **Scan QR**: camera preview and `FIDO:/` decode. `ESC` cancels. Desktop builds emit a sample URI.
+- **Hybrid**: caBLE session status. `Enter` proxies `getInfo` through the USB key. `R` restarts. During PIN entry, `Enter` submits and backspace deletes a digit.
 
 ### Device notes
 
 - Enable USB host (`extport_usb`) before plugging in a security key.
 - Device builds list only real hidraw FIDO keys. The desktop mock key is not shown.
-- When `pcscd` is running, the Keys screen's second button (key `5`) toggles between the hidraw FIDO list and the PC/SC reader list. On that reader list, key `8` opens a card screen, connects to the first inserted card, and shows its ATR and T=0 or T=1 protocol. `F` and `X` scroll the result. Reader lines appear when a CCID driver such as `libccid` has a reader. The button stays empty while the daemon is down. Desktop builds never offer the toggle.
+- When `pcscd` is running, card rows join the Keys list, and key `5` opens the reader list. That button stays empty while the daemon is down. Desktop builds never offer the toggle. A virtual NFC bridge row is labeled from the reader and the card name.
 - `/dev/hidraw*` may require `udev` rules or membership in a group that can open hidraw.
 - Live BlueZ advertisement + Noise/WSS tunnel completion is scaffolded in `src/fido/cable_session.*`; desktop/mock mode exercises the CTAP proxy path end-to-end.
 
@@ -76,10 +59,11 @@ Screens:
 │   ├── audio/              # Audio resources
 │   ├── fonts/              # TTF fonts loaded through FreeType
 │   └── images/             # Image resources
-├── screenshot/             # Simulator screenshots for supported desktop platforms
+├── screenshot/             # Older desktop-simulator captures; they still show the template UI
 ├── src/
 │   ├── app/                # Application lifecycle, asset loading, screen management
 │   ├── config/             # LVGL config headers for desktop and device builds
+│   ├── fido/               # CTAP, hidraw enumeration, QR parse, and the caBLE session
 │   ├── logger/             # Project logging wrapper
 │   ├── model/              # Base application data model
 │   ├── platform/           # Platform input/hardware integration
@@ -116,7 +100,7 @@ Common CMake cache options:
 | `USE_DESKTOP` | `ON` | Build SDL desktop simulator when `ON`; build embedded Linux target when `OFF`. |
 | `APP_NAME` | `fido-bt-scanner` | Application name used by installed asset lookup. |
 | `APP_ASSETS_ROOT` | empty | Optional runtime asset root. Expected layout includes `fonts/`, `images/`, etc. |
-| `APP_CONFIG_FILE` | platform default | Optional config path. Defaults to `config/template-app.conf` for desktop builds and `/etc/template-app.conf` for device builds. |
+| `APP_CONFIG_FILE` | platform default | Optional config path. Defaults to `config/fido-bt-scanner.conf` for desktop builds and `/etc/fido-bt-scanner.conf` for device builds. |
 | `APP_KEY_INPUT_DEVICE` | empty | Optional Linux evdev device path, e.g. `/dev/input/event0`. Empty means auto-scan `/dev/input/event*`. |
 | `APP_FRAMEBUFFER_DEVICE` | `/dev/fb0` | Linux framebuffer device used by embedded builds when `APP_USE_DRM=OFF`. |
 | `APP_USE_DRM` | `OFF` | Use LVGL's Linux DRM/KMS backend instead of fbdev for embedded builds. |
@@ -129,18 +113,19 @@ Asset lookup order:
 2. source-tree `assets/` for development
 3. `/usr/share/<APP_NAME>/` for installed deployments
 
-Theme startup behavior is configured in `config/template-app.conf`:
+Theme and highlight color are configured in `config/fido-bt-scanner.conf`:
 
 ```ini
 [application]
-dark_mode=yes
+dark_mode=no
+accent=0
 ```
 
-Set `dark_mode` to `yes` or `no`. The parser also accepts `true`/`false` and `1`/`0`.
-Installed device builds use `/etc/template-app.conf` as the system default. Changing the theme
-from the navigation bar (keyboard shortcut `6`) writes a per-user override to
-`$XDG_CONFIG_HOME/template-app/template-app.conf`, or `~/.config/template-app/template-app.conf`
-when `XDG_CONFIG_HOME` is not set. The per-user file takes precedence on the next launch.
+`dark_mode` accepts `yes`/`no`, `true`/`false`, and `1`/`0`. `accent` selects the highlight color: `0` green, `1` blue, `2` violet, `3` orange, `4` teal, `5` pink. Other values wrap into that range.
+
+On the Keys page, key `7` is the sun/moon button. A tap cycles the accent. Holding it switches light and dark mode and does not also change the accent. The icon, the selected row, and the help labels use the current accent.
+
+Installed device builds load `/etc/fido-bt-scanner.conf` when no user file exists. Changing the theme writes `$XDG_CONFIG_HOME/fido-bt-scanner/fido-bt-scanner.conf`, or `~/.config/fido-bt-scanner/fido-bt-scanner.conf` when `XDG_CONFIG_HOME` is not set. That user file takes precedence on the next launch. Desktop builds read and write `config/fido-bt-scanner.conf`.
 
 ## Desktop Builds
 
@@ -412,7 +397,13 @@ By default, the debian package is copied to '$HOME' folder, normally it's under 
 On your device, install the copied package with `apt` and replace the package file name with the one you copied:
 
 ```shell
-sudo apt install --no-install-recommends ./FIDO Scanner_0.2.1_rev1_arm64.deb
+sudo apt install --no-install-recommends "./Fido CaBLE_0.5.0_rev1_arm64.deb"
+```
+
+The filename contains a space, so keep the quotes. Replacing a copy of the same version needs `--reinstall`:
+
+```shell
+sudo apt-get install --reinstall --no-install-recommends -y "./Fido CaBLE_0.5.0_rev1_arm64.deb"
 ```
 
 
@@ -420,24 +411,20 @@ sudo apt install --no-install-recommends ./FIDO Scanner_0.2.1_rev1_arm64.deb
 
 ### Navigation Keys
 
-The first page bottom nav bar maps hardware/keyboard keys from left to right:
-
-| Key | Nav item |
-| --- | --- |
-| `4` | First icon button |
-| `5` | Second icon button |
-| `6` | Third icon button |
-| `7` | Fourth icon button |
-| `8` | Fifth icon button |
-| `ESC` | First icon button / quit |
-
-The counter page uses direct keyboard shortcuts:
+On the Keys page, the bottom bar maps keys `4` through `8` from left to right:
 
 | Key | Action |
 | --- | --- |
-| `ESC` | Return to the first page |
-| `Left` | Decrease the counter |
-| `Right` | Increase the counter |
+| `4` / `ESC` | Hold to exit. A short `ESC` on any other page goes back. |
+| `5` | Toggle the USB key list and the PC/SC reader list, when PC/SC is available. |
+| `6` / `Enter` / `S` | Scan a browser QR code. |
+| `7` | Tap to cycle the highlight color. Hold to switch light and dark mode. |
+| `8` | Open Key Info, or read the selected card. |
+| `F` / `X` | Select the previous or next row. On Key Info and Card, these scroll. |
+| `R` | Refresh the list, retry a probe or card read, or restart a hybrid session. |
+| `Fn+H` | Open or close keyboard help. `ESC` closes it. |
+
+Other pages replace the icon bar with the shortcuts for that page. Scan uses `ESC` to cancel. Hybrid uses `Enter` to proxy `getInfo`.
 
 ### Adding a Screen
 
@@ -488,15 +475,17 @@ Debian packages are produced with CPack and written to `dist/`. The package file
 Default example:
 
 ```text
-dist/FIDO Scanner_0.2.1_rev1_arm64.deb
+dist/Fido CaBLE_0.5.0_rev1_arm64.deb
 ```
+
+The Debian package name is `fido-cable`. It replaces the earlier `fido-scanner` package. The executable, launcher, and config paths stay `fido-bt-scanner`.
 
 Package layout:
 
 | Path | Content |
 | --- | --- |
 | `/usr/bin/fido-bt-scanner` | Application executable. |
-| `/etc/template-app.conf` | System-default application settings, including the startup theme. |
+| `/etc/fido-bt-scanner.conf` | System-default settings: startup theme and highlight accent. |
 | `/usr/share/fido-bt-scanner/` | Runtime assets: fonts, images, audio. |
 | `/usr/share/APPLaunch/applications/fido-bt-scanner.desktop` | APPLaunch launcher entry. |
 | `/usr/share/APPLaunch/share/images/fido-bt-scanner*.png` | APPLaunch launcher icons/fallbacks. |

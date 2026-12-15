@@ -29,6 +29,10 @@ public:
     void set_dark_mode(bool enabled);
     void toggle_dark_mode();
 
+    int accent() const;
+    void set_accent(int index);
+    void cycle_accent();
+
     AppPage current_page() const;
     void set_current_page(AppPage page);
 
@@ -56,6 +60,7 @@ public:
 
 private:
     bool dark_mode_ = false;
+    int accent_ = 0;
     AppPage current_page_ = AppPage::Keys;
     std::vector<fido::HidDeviceInfo> devices_;
     int selected_device_index_{-1};

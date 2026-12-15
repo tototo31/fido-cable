@@ -51,10 +51,12 @@ private:
     lv_obj_t* shortcut_bar_{nullptr};
     lv_observer_t* page_observer_{nullptr};
     lv_observer_t* theme_observer_{nullptr};
+    lv_observer_t* accent_observer_{nullptr};
     lv_observer_t* pcsc_observer_{nullptr};
     lv_observer_t* source_observer_{nullptr};
     lv_observer_t* hidraw_observer_{nullptr};
     lv_observer_t* reader_observer_{nullptr};
+    lv_observer_t* card_row_observer_{nullptr};
 };
 
 } // namespace view::widgets

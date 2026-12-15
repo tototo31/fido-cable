@@ -27,11 +27,20 @@ void ScanScreen::stop_preview() {
 }
 
 void ScanScreen::build_content(lv_obj_t* content) {
-    status_label_ = lv_label_create(content);
+    auto* status_chip = lv_obj_create(content);
+    lv_obj_remove_style_all(status_chip);
+    lv_obj_set_size(status_chip, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_align(status_chip, LV_ALIGN_TOP_MID, 0, 4);
+    lv_obj_set_style_radius(status_chip, 8, 0);
+    lv_obj_clear_flag(status_chip, LV_OBJ_FLAG_SCROLLABLE);
+    reactive::bind_theme(status_chip, view_model().dark_mode_subject(), reactive::ThemeRole::Button);
+
+    status_label_ = lv_label_create(status_chip);
     lv_label_bind_text(status_label_, view_model().scan_status_subject(), nullptr);
     auto* status_font = assets().load_standard_font(12, app::StandardFontWeight::Regular);
     lv_obj_set_style_text_font(status_label_, status_font ? status_font : &lv_font_montserrat_12, 0);
-    lv_obj_align(status_label_, LV_ALIGN_TOP_MID, 0, 2);
+    lv_label_set_long_mode(status_label_, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_max_width(status_label_, 280, 0);
     reactive::bind_theme(status_label_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
 
     image_ = lv_image_create(content);
@@ -43,11 +52,14 @@ void ScanScreen::build_content(lv_obj_t* content) {
     if (!platform::camera::find_mipi_csi_camera(camera, error) || !preview_.start(camera, error)) {
         const char* message = error.empty() ? "Camera unavailable" : error.c_str();
         lv_label_set_text(status_label_, message);
+        lv_obj_add_flag(image_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(status_chip);
         std::fprintf(stderr, "[fido-bt] camera start failed: %s\n", message);
         return;
     }
 
     view_model().scan_status_subject(); // keep subject alive
+    lv_obj_move_foreground(status_chip);
     timer_ = lv_timer_create(timer_cb, 33, this);
 }
 

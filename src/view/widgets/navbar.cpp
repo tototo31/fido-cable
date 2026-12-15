@@ -47,6 +47,10 @@ NavBar::~NavBar() {
         lv_observer_remove(theme_observer_);
         theme_observer_ = nullptr;
     }
+    if (accent_observer_) {
+        lv_observer_remove(accent_observer_);
+        accent_observer_ = nullptr;
+    }
     if (pcsc_observer_) {
         lv_observer_remove(pcsc_observer_);
         pcsc_observer_ = nullptr;
@@ -62,6 +66,10 @@ NavBar::~NavBar() {
     if (reader_observer_) {
         lv_observer_remove(reader_observer_);
         reader_observer_ = nullptr;
+    }
+    if (card_row_observer_) {
+        lv_observer_remove(card_row_observer_);
+        card_row_observer_ = nullptr;
     }
 }
 
@@ -85,10 +93,12 @@ void NavBar::build() {
     create_shortcut_hints();
     page_observer_ = reactive::observe_obj(core_obj_, view_model_.current_page_subject(), update_icons_cb, this);
     theme_observer_ = reactive::observe_obj(core_obj_, view_model_.dark_mode_subject(), update_icons_cb, this);
+    accent_observer_ = reactive::observe_obj(core_obj_, view_model_.accent_subject(), update_icons_cb, this);
     pcsc_observer_ = reactive::observe_obj(core_obj_, view_model_.pcsc_available_subject(), update_icons_cb, this);
     source_observer_ = reactive::observe_obj(core_obj_, view_model_.show_pcsc_subject(), update_icons_cb, this);
     hidraw_observer_ = reactive::observe_obj(core_obj_, view_model_.hidraw_present_subject(), update_icons_cb, this);
     reader_observer_ = reactive::observe_obj(core_obj_, view_model_.pcsc_reader_present_subject(), update_icons_cb, this);
+    card_row_observer_ = reactive::observe_obj(core_obj_, view_model_.card_row_subject(), update_icons_cb, this);
     update_icon_buttons();
 }
 
@@ -159,17 +169,17 @@ void NavBar::create_icon_buttons() {
 void NavBar::update_icon_buttons() {
     const bool is_home = view_model_.current_page() == model::AppPage::Keys;
     const bool is_dark_mode = view_model_.is_dark_mode();
-    const auto colors = view::palette(is_dark_mode);
+    const auto colors = view::palette(is_dark_mode, view_model_.accent());
     const char* theme_icon = is_dark_mode ? ICON_SUN : ICON_MOON;
 
     const bool pcsc_available = view_model_.pcsc_available();
-    const bool read_card = pcsc_available && view_model_.showing_pcsc();
+    const bool read_card = pcsc_available && (view_model_.showing_pcsc() || view_model_.card_row_selected());
     const char* source_icon = view_model_.showing_pcsc() ? ICON_USB : ICON_CREDIT_CARD;
     const std::array<IconSpec, 5> home_icons = {{
         {ICON_SIGN_OUT, request_quit_cb},
         {pcsc_available ? source_icon : "", pcsc_available ? toggle_keys_source_cb : nullptr},
-        {theme_icon, toggle_theme_cb},
         {ICON_CAMERA, begin_scan_cb},
+        {theme_icon, toggle_theme_cb},
         {read_card ? ICON_INFO : ICON_SQUARE_ARROW_RIGHT, read_card ? interrogate_card_cb : open_selected_cb},
     }};
     const std::array<IconSpec, 5> sub_icons = {{
@@ -231,6 +241,9 @@ void NavBar::update_icon_buttons() {
                 } else {
                     button->set_colors(view::palette(false).text, view::palette(true).text);
                 }
+            } else if (i == 3) {
+                button->set_colors(view::palette(false, view_model_.accent()).primary,
+                                   view::palette(true, view_model_.accent()).primary);
             }
         }
     }
@@ -247,8 +260,8 @@ void NavBar::update_shortcut_hints() {
     case model::AppPage::KeyDetail:
         shortcuts = {{
             {"ESC", "Back"},
+            {"F/X", "Scroll"},
             {"Enter", "Probe"},
-            {"R", "Retry"},
         }};
         break;
     case model::AppPage::Scan:
@@ -298,7 +311,7 @@ void NavBar::update_shortcut_hints() {
 void NavBar::toggle_theme_cb(lv_event_t* event) {
     auto* view_model = static_cast<viewmodel::BaseViewModel*>(lv_event_get_user_data(event));
     if (view_model) {
-        view_model->toggle_dark_mode();
+        view_model->cycle_accent();
     }
 }
 
