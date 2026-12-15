@@ -16,12 +16,15 @@ protected:
 private:
     void apply_source();
     void rebuild_list();
+    void rebuild_readers();
     static void source_changed_cb(lv_observer_t* observer, lv_subject_t* subject);
     static void list_changed_cb(lv_observer_t* observer, lv_subject_t* subject);
+    static void readers_changed_cb(lv_observer_t* observer, lv_subject_t* subject);
 
     lv_obj_t* status_{nullptr};
     lv_obj_t* list_{nullptr};
-    lv_obj_t* pcsc_{nullptr};
+    lv_obj_t* pcsc_status_{nullptr};
+    lv_obj_t* pcsc_list_{nullptr};
     lv_obj_t* hint_{nullptr};
 };
 

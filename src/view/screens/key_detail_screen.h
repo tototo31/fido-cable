@@ -16,8 +16,19 @@ protected:
 private:
     static void scroll_changed_cb(lv_observer_t* observer, lv_subject_t* subject);
     static void detail_changed_cb(lv_observer_t* observer, lv_subject_t* subject);
+    static void theme_changed_cb(lv_observer_t* observer, lv_subject_t* subject);
+    static void status_changed_cb(lv_observer_t* observer, lv_subject_t* subject);
+
+    void rebuild_detail(bool reset_scroll);
+    void paint_status();
 
     lv_obj_t* scroll_{nullptr};
+    lv_obj_t* status_chip_{nullptr};
+    lv_obj_t* status_label_{nullptr};
+    const lv_font_t* name_font_{nullptr};
+    const lv_font_t* body_font_{nullptr};
+    const lv_font_t* header_font_{nullptr};
+    const lv_font_t* status_font_{nullptr};
 };
 
 } // namespace screen

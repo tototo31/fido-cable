@@ -489,7 +489,6 @@ Package layout:
 | `/usr/share/fido-bt-scanner/` | Runtime assets: fonts, images, audio. |
 | `/usr/share/APPLaunch/applications/fido-bt-scanner.desktop` | APPLaunch launcher entry. |
 | `/usr/share/APPLaunch/share/images/fido-bt-scanner*.png` | APPLaunch launcher icons/fallbacks. |
-| `/usr/lib/systemd/system/fido-bt-scanner.service` | Optional systemd service for embedded autostart. |
 | `/usr/share/doc/fido-bt-scanner/` | README and third-party asset license notes. |
 
 Build and package:

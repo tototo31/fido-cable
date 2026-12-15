@@ -290,7 +290,7 @@ private:
                 toast_->show_persistent_highlighted("Hold ",
                                                     held,
                                                     " to exit",
-                                                    view::widgets::ToastTone::Warning);
+                                                    view::widgets::ToastTone::Default);
                 toast_->set_hold_progress(0, platform::kLongPressMs);
                 track_exit_hold();
             }

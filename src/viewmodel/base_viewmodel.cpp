@@ -25,20 +25,6 @@ int page_to_int(model::AppPage page) {
     return static_cast<int>(page);
 }
 
-const char* card_state_label(platform::PcscCardState state) {
-    switch (state) {
-    case platform::PcscCardState::Present:
-        return "card in";
-    case platform::PcscCardState::Mute:
-        return "mute";
-    case platform::PcscCardState::Offline:
-        return "offline";
-    case platform::PcscCardState::Empty:
-        return "empty";
-    }
-    return "empty";
-}
-
 std::string one_line_name(std::string name, size_t max = 36) {
     for (char& ch : name) {
         if (ch == '\n' || ch == '\r') {
@@ -125,21 +111,6 @@ std::string bridge_device_label(const std::vector<platform::PcscReader>& readers
     return "NFC bridge";
 }
 
-const char* protocol_label(int protocol) {
-    switch (protocol) {
-    case 1:
-        return "T=0";
-    case 2:
-        return "T=1";
-    case 3:
-        return "T=0+1";
-    case 4:
-        return "raw";
-    default:
-        return "T=?";
-    }
-}
-
 std::string flatten_name(std::string name) {
     for (char& ch : name) {
         if (ch == '\n' || ch == '\r') {
@@ -149,12 +120,12 @@ std::string flatten_name(std::string name) {
     return name;
 }
 
-std::string format_atr_block(const std::vector<uint8_t>& atr) {
+std::string format_atr_body(const std::vector<uint8_t>& atr) {
     if (atr.empty()) {
-        return "ATR (none)";
+        return "No ATR";
     }
     std::ostringstream oss;
-    oss << "ATR " << atr.size() << (atr.size() == 1 ? " byte" : " bytes");
+    oss << atr.size() << (atr.size() == 1 ? " byte" : " bytes");
     char byte[4];
     for (size_t i = 0; i < atr.size(); ++i) {
         oss << (i % 8 == 0 ? '\n' : ' ');
@@ -162,6 +133,21 @@ std::string format_atr_block(const std::vector<uint8_t>& atr) {
         oss << byte;
     }
     return oss.str();
+}
+
+const char* protocol_phrase(int protocol) {
+    switch (protocol) {
+    case 1:
+        return "Protocol T=0";
+    case 2:
+        return "Protocol T=1";
+    case 3:
+        return "Protocol T=0 and T=1";
+    case 4:
+        return "Raw protocol";
+    default:
+        return "Protocol unknown";
+    }
 }
 
 std::string format_card_detail(const platform::PcscInterrogation& result) {
@@ -173,15 +159,14 @@ std::string format_card_detail(const platform::PcscInterrogation& result) {
     case platform::PcscInterrogation::Status::Unsupported:
         return "PC/SC unavailable";
     case platform::PcscInterrogation::Status::Error:
-        return result.detail.empty() ? "Read failed" : "Read failed\n" + result.detail;
+        return result.detail.empty() ? "Read failed" : "Read failed\n" + flatten_name(result.detail);
     case platform::PcscInterrogation::Status::Ok:
         break;
     }
     std::ostringstream oss;
-    if (!result.reader.empty()) {
-        oss << flatten_name(result.reader) << '\n';
-    }
-    oss << protocol_label(result.protocol) << '\n' << format_atr_block(result.atr);
+    oss << "Card read\n\n";
+    oss << flatten_name(result.reader.empty() ? "Card" : result.reader) << '\n' << protocol_phrase(result.protocol);
+    oss << "\n\nATR\n" << format_atr_body(result.atr);
     std::string text = oss.str();
     constexpr size_t kMax = 1000;
     if (text.size() > kMax) {
@@ -202,17 +187,41 @@ std::string format_pcsc_status(const platform::PcscSnapshot& snap) {
         break;
     }
     if (snap.readers.empty()) {
-        return "PC/SC no readers";
+        return "No readers";
     }
 
     std::ostringstream oss;
-    oss << "PC/SC";
-    const size_t shown = std::min<size_t>(snap.readers.size(), 5);
-    for (size_t i = 0; i < shown; ++i) {
-        oss << '\n' << card_state_label(snap.readers[i].state) << "  " << one_line_name(snap.readers[i].name);
-    }
-    if (snap.readers.size() > shown) {
-        oss << "\n+" << (snap.readers.size() - shown);
+    oss << snap.readers.size() << (snap.readers.size() == 1 ? " reader" : " readers");
+    for (const auto& reader : snap.readers) {
+        const char* state = "empty";
+        std::string extra;
+        switch (reader.state) {
+        case platform::PcscCardState::Present:
+            state = "present";
+            extra = card_name_from_atr(reader.atr);
+            break;
+        case platform::PcscCardState::Mute:
+            state = "mute";
+            break;
+        case platform::PcscCardState::Offline:
+            state = "offline";
+            break;
+        case platform::PcscCardState::Empty:
+            state = "empty";
+            break;
+        }
+        std::string name = short_reader_name(reader.name);
+        if (name.empty()) {
+            name = "Reader";
+        }
+        oss << '\n' << state << '\t' << name;
+        if (!extra.empty() && extra != "card") {
+            oss << "  " << extra;
+        } else if (reader.state == platform::PcscCardState::Present) {
+            oss << "  card in";
+        } else {
+            oss << "  " << state;
+        }
     }
     return oss.str();
 }
@@ -622,12 +631,21 @@ void BaseViewModel::probe_selected_device() {
     publish_all();
 }
 
+void BaseViewModel::publish_home_title() {
+    const char* title = model_.app_title();
+    if (show_pcsc_ && model_.current_page() == model::AppPage::Keys) {
+        title = "PC/SC";
+    }
+    title_subject_.set(title);
+}
+
 void BaseViewModel::toggle_keys_source() {
     if (!pcsc_available_) {
         return;
     }
     show_pcsc_ = !show_pcsc_;
     show_pcsc_subject_.set(show_pcsc_);
+    publish_home_title();
 }
 
 void BaseViewModel::interrogate_card() {
@@ -834,6 +852,7 @@ void BaseViewModel::publish_pcsc_if_changed() {
         if (!available && show_pcsc_) {
             show_pcsc_ = false;
             show_pcsc_subject_.set(false);
+            publish_home_title();
         }
     }
     publish_reader_presence(available && !snap.readers.empty());
@@ -976,40 +995,229 @@ void BaseViewModel::publish_reader_presence(bool present) {
     pcsc_reader_present_subject_.set(present);
 }
 
-void BaseViewModel::publish_detail() {
+namespace {
+
+const char* option_phrase(const std::string& key) {
+    if (key == "rk") {
+        return "Resident keys";
+    }
+    if (key == "up") {
+        return "User presence";
+    }
+    if (key == "uv") {
+        return "User verify";
+    }
+    if (key == "plat") {
+        return "Platform authenticator";
+    }
+    if (key == "clientPin") {
+        return "Client PIN";
+    }
+    if (key == "pinUvAuthToken") {
+        return "PIN or UV token";
+    }
+    if (key == "makeCredUvNotRqd") {
+        return "Register without UV";
+    }
+    if (key == "alwaysUv") {
+        return "Always verify";
+    }
+    if (key == "credMgmt" || key == "credentialMgmtPreview") {
+        return "Manage credentials";
+    }
+    if (key == "bioEnroll" || key == "uvBioEnroll" || key == "userVerificationMgmtPreview") {
+        return "Fingerprint enroll";
+    }
+    if (key == "authnrCfg" || key == "uvAcfg" || key == "authenticatorConfig") {
+        return "Authenticator config";
+    }
+    if (key == "largeBlobs") {
+        return "Large blobs";
+    }
+    if (key == "ep") {
+        return "Enterprise attestation";
+    }
+    if (key == "setMinPINLength") {
+        return "Minimum PIN length";
+    }
+    if (key == "noMcGaPermissionsWithClientPin") {
+        return "No extra permissions with PIN";
+    }
+    return nullptr;
+}
+
+std::string version_phrase(const std::string& raw) {
+    if (raw == "FIDO_2_0") {
+        return "FIDO 2.0";
+    }
+    if (raw == "FIDO_2_1") {
+        return "FIDO 2.1";
+    }
+    if (raw == "FIDO_2_1_PRE") {
+        return "FIDO 2.1 preview";
+    }
+    if (raw == "U2F_V2") {
+        return "U2F";
+    }
+    return raw;
+}
+
+std::string extension_phrase(const std::string& raw) {
+    if (raw == "hmac-secret") {
+        return "HMAC secret";
+    }
+    if (raw == "hmac-secret-mc") {
+        return "HMAC secret on register";
+    }
+    if (raw == "credProtect") {
+        return "Credential protection";
+    }
+    if (raw == "credBlob") {
+        return "Credential blob";
+    }
+    if (raw == "largeBlobKey") {
+        return "Large blob key";
+    }
+    if (raw == "minPinLength") {
+        return "Minimum PIN length";
+    }
+    if (raw == "uvm") {
+        return "User verification methods";
+    }
+    return raw;
+}
+
+struct OptionLine {
+    std::string text;
+    bool on{false};
+};
+
+void append_block(std::ostringstream& oss, const std::string& block) {
+    if (block.empty()) {
+        return;
+    }
+    if (oss.tellp() > 0) {
+        oss << "\n\n";
+    }
+    oss << block;
+}
+
+std::string lines_from(const std::vector<std::string>& items) {
+    std::ostringstream body;
+    for (size_t i = 0; i < items.size(); ++i) {
+        if (i) {
+            body << '\n';
+        }
+        body << items[i];
+    }
+    return body.str();
+}
+
+std::string format_key_detail(const fido::HidDeviceInfo* device,
+                              const fido::GetInfoResult& info,
+                              const std::vector<platform::PcscReader>& readers) {
+    const bool probed = !info.summary.empty();
     std::ostringstream oss;
-    if (const auto* device = model_.selected_device()) {
+    if (device) {
+        std::ostringstream id;
         if (device->virtual_bridge) {
-            oss << bridge_device_label(bridge_readers_) << "\n" << device->path << "\n";
-        } else {
-            oss << device->product << "\n";
-            if (!device->manufacturer.empty()) {
-                oss << device->manufacturer << "\n";
+            id << bridge_device_label(readers);
+            if (!device->path.empty()) {
+                id << '\n' << flatten_name(device->path);
             }
+        } else {
+            id << flatten_name(device->product.empty() ? "USB key" : device->product);
+            std::string meta = flatten_name(device->manufacturer);
             char ids[32];
             std::snprintf(ids, sizeof(ids), "%04x:%04x", device->vendor_id, device->product_id);
-            oss << ids << "\n" << device->path << "\n";
-            if (!device->serial.empty()) {
-                oss << device->serial << "\n";
+            if (!meta.empty()) {
+                meta += "  ";
             }
-        }
-    }
-    const auto& info = model_.get_info();
-    if (!info.summary.empty()) {
-        oss << info.summary;
-        if (!info.option_flags.empty()) {
-            oss << "\n";
-            for (size_t i = 0; i < info.option_flags.size() && i < 4; ++i) {
-                if (i) {
-                    oss << " ";
+            meta += ids;
+            id << '\n' << meta;
+            if (!probed) {
+                if (!device->path.empty()) {
+                    id << '\n' << flatten_name(device->path);
                 }
-                oss << info.option_flags[i];
+                if (!device->serial.empty()) {
+                    id << '\n' << flatten_name(device->serial);
+                }
             }
         }
-    } else {
-        oss << model_.status_line();
+        append_block(oss, id.str());
     }
-    detail_subject_.set(oss.str().c_str());
+
+    if (probed) {
+        if (!info.versions.empty()) {
+            std::vector<std::string> versions;
+            versions.reserve(info.versions.size());
+            for (const auto& version : info.versions) {
+                versions.push_back(version_phrase(version));
+            }
+            append_block(oss, std::string("Versions\n") + lines_from(versions));
+        }
+        if (info.has_aaguid) {
+            append_block(oss, std::string("AAGUID\n") + fido::format_aaguid(info.aaguid));
+        }
+        if (!info.option_flags.empty()) {
+            std::vector<OptionLine> options;
+            options.reserve(info.option_flags.size());
+            for (const auto& flag : info.option_flags) {
+                const auto eq = flag.rfind('=');
+                const std::string key = eq == std::string::npos ? flag : flag.substr(0, eq);
+                if (key.empty()) {
+                    continue;
+                }
+                const bool on = eq != std::string::npos && eq + 1 < flag.size() && flag[eq + 1] == '1';
+                const char* phrase = option_phrase(key);
+                OptionLine line;
+                line.on = on;
+                line.text = std::string(phrase ? phrase : key.c_str()) + (on ? ": on" : ": off");
+                options.push_back(std::move(line));
+            }
+            std::stable_sort(options.begin(), options.end(), [](const OptionLine& a, const OptionLine& b) {
+                return a.on && !b.on;
+            });
+            std::ostringstream body;
+            for (size_t i = 0; i < options.size(); ++i) {
+                if (i) {
+                    body << '\n';
+                }
+                body << options[i].text;
+            }
+            append_block(oss, std::string("Options\n") + body.str());
+        }
+        if (!info.extensions.empty()) {
+            std::vector<std::string> extensions;
+            extensions.reserve(info.extensions.size());
+            for (const auto& extension : info.extensions) {
+                extensions.push_back(extension_phrase(extension));
+            }
+            append_block(oss, std::string("Extensions\n") + lines_from(extensions));
+        }
+        if (device && !device->virtual_bridge) {
+            std::ostringstream usb;
+            usb << flatten_name(device->path);
+            if (!device->serial.empty()) {
+                usb << '\n' << flatten_name(device->serial);
+            }
+            append_block(oss, std::string("USB\n") + usb.str());
+        }
+    }
+
+    std::string text = oss.str();
+    constexpr size_t kMax = 1000;
+    if (text.size() > kMax) {
+        text.resize(kMax);
+    }
+    return text;
+}
+
+} // namespace
+
+void BaseViewModel::publish_detail() {
+    const fido::HidDeviceInfo* device = model_.selected_device();
+    detail_subject_.set(format_key_detail(device, model_.get_info(), bridge_readers_).c_str());
 }
 
 void BaseViewModel::publish_session_visuals() {
@@ -1042,7 +1250,7 @@ void BaseViewModel::publish_session_visuals() {
 }
 
 void BaseViewModel::publish_all() {
-    title_subject_.set(model_.app_title());
+    publish_home_title();
     dark_mode_subject_.set(model_.dark_mode());
     accent_subject_.set(model_.accent());
     current_page_subject_.set(page_to_int(model_.current_page()));
