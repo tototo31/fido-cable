@@ -1,5 +1,7 @@
 #include "linux_input.h"
 
+#include "device_lock.h"
+
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -123,19 +125,24 @@ void ensure_long_press_timer() {
 }
 
 void route_key_state(uint32_t key, bool pressed) {
+    const bool consumed_by_lock = device_lock_filter_key(key, pressed);
     const bool new_hold = pressed && (!last_key_pressed || pressed_key != key);
     if (new_hold) {
         pressed_key = key;
         press_started_at = lv_tick_get();
         long_press_sent = false;
-        pressed_key_consumed = emit_global_key(key, false);
-        ensure_long_press_timer();
-        if (!pressed_key_consumed) {
-            dispatch_nav_key(key);
+        if (consumed_by_lock) {
+            pressed_key_consumed = true;
+        } else {
+            pressed_key_consumed = emit_global_key(key, false);
+            ensure_long_press_timer();
+            if (!pressed_key_consumed) {
+                dispatch_nav_key(key);
+            }
         }
     }
     else if (!pressed && last_key_pressed && pressed_key == key) {
-        if (key_release_listener) {
+        if (!consumed_by_lock && key_release_listener) {
             key_release_listener(key, describe_key(key), key_release_listener_user_data);
         }
         pressed_key = 0;
@@ -294,6 +301,8 @@ uint32_t map_evdev_key(uint16_t code) {
             return kKeyPrintScreen;
         case KEY_HELP:
             return kKeyHelp;
+        case KEY_TAB:
+            return kKeyTab;
         default:
             return 0;
     }
@@ -525,6 +534,8 @@ const char* describe_key(uint32_t key) {
             return "PrintScreen";
         case kKeyHelp:
             return "Help";
+        case kKeyTab:
+            return "Tab";
         default:
             break;
     }

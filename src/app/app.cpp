@@ -11,6 +11,7 @@
 #include "help_popup.h"
 #include "logger.h"
 #include "linux_input.h"
+#include "device_lock.h"
 #include "screenshot_service.h"
 #include "screen_manager.h"
 #include "base_viewmodel.h"
@@ -492,14 +493,16 @@ int Application::run() {
 
     LOG_INFO("LVGL app started at {}x{}", lv_display_get_horizontal_resolution(display),
              lv_display_get_vertical_resolution(display));
+    platform::start_device_lock();
     while (running
 #if USE_DESKTOP
            && simulator_frame.process_events()
 #endif
     ) {
         lv_timer_handler();
-        lv_delay_ms(5);
+        lv_delay_ms(platform::device_lock_screen_off() ? 50 : 5);
     }
+    platform::stop_device_lock();
 
     if (quit_observer) {
         lv_observer_remove(quit_observer);

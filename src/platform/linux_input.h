@@ -11,6 +11,7 @@ constexpr size_t kNavKeyCount = 5;
 constexpr uint32_t kSpecialKeyBase = 0x200000U;
 constexpr uint32_t kKeyPrintScreen = kSpecialKeyBase | 18U;
 constexpr uint32_t kKeyHelp = kSpecialKeyBase | 19U;
+constexpr uint32_t kKeyTab = kSpecialKeyBase | 15U;
 // Hold time before a consumed key is delivered again as a long press.
 constexpr uint32_t kLongPressMs = 700;
 
