@@ -5,6 +5,8 @@
 #include "theme.h"
 #include "types.h"
 
+#include <cstring>
+
 namespace screen {
 namespace {
 
@@ -224,8 +226,20 @@ void SessionScreen::refresh() {
         lv_obj_set_style_bg_color(pin_card_, colors.button, 0);
         lv_obj_set_style_bg_opa(pin_card_, LV_OPA_COVER, 0);
         lv_obj_set_style_border_color(pin_card_, colors.primary, 0);
-        lv_obj_set_style_text_color(pin_caption_, colors.text, 0);
-        lv_label_set_text(pin_caption_, pin_length == 0 ? "Enter key PIN" : "PIN");
+        const char* session_status = lv_subject_get_string(view_model().session_status_subject());
+        const bool pin_rejected = pin_length == 0 && session_status &&
+                                  (std::strstr(session_status, "Wrong PIN") ||
+                                   std::strstr(session_status, "PIN check failed"));
+        lv_obj_set_style_text_color(pin_caption_, pin_rejected ? colors.error : colors.text, 0);
+        const char* caption = "Enter key PIN";
+        if (pin_length > 0) {
+            caption = "PIN";
+        } else if (session_status && std::strstr(session_status, "Wrong PIN")) {
+            caption = "Wrong PIN";
+        } else if (session_status && std::strstr(session_status, "PIN check failed")) {
+            caption = "PIN check failed";
+        }
+        lv_label_set_text(pin_caption_, caption);
         for (int i = 0; i < kVisiblePips; ++i) {
             auto* pip = pin_pips_[static_cast<size_t>(i)];
             if (pin_length > 0 && i < pin_length) {

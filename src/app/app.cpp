@@ -15,6 +15,7 @@
 #include "screenshot_service.h"
 #include "screen_manager.h"
 #include "base_viewmodel.h"
+#include "bindings.h"
 #include "theme.h"
 #include "toast.h"
 
@@ -48,7 +49,7 @@
 #endif
 
 #ifndef APP_CONFIG_FILE
-#define APP_CONFIG_FILE "fido-bt-scanner.conf"
+#define APP_CONFIG_FILE "fido-cable.conf"
 #endif
 
 namespace app {
@@ -77,13 +78,13 @@ std::string writable_config_path() {
     if (const char* xdg_config_home = std::getenv("XDG_CONFIG_HOME")) {
         const std::filesystem::path root(xdg_config_home);
         if (!root.empty() && root.is_absolute()) {
-            return (root / "fido-bt-scanner" / "fido-bt-scanner.conf").string();
+            return (root / "fido-cable" / "fido-cable.conf").string();
         }
     }
     if (const char* home = std::getenv("HOME")) {
         const std::filesystem::path root(home);
         if (!root.empty() && root.is_absolute()) {
-            return (root / ".config" / "fido-bt-scanner" / "fido-bt-scanner.conf").string();
+            return (root / ".config" / "fido-cable" / "fido-cable.conf").string();
         }
     }
     return APP_CONFIG_FILE;
@@ -130,11 +131,16 @@ public:
           help_popup_(std::make_unique<view::widgets::HelpPopup>(lv_layer_top(), view_model, assets)) {
         toast_->build();
         help_popup_->build();
+        prompt_observer_ = reactive::observe_obj(toast_->root(), view_model_.prompt_tick_subject(), prompt_cb, this);
         platform::set_global_key_listener(global_key_listener, this);
         platform::set_key_release_listener(key_release_listener, this);
     }
 
     ~ShortcutController() {
+        if (prompt_observer_) {
+            lv_observer_remove(prompt_observer_);
+            prompt_observer_ = nullptr;
+        }
         if (exit_progress_timer_) {
             lv_timer_delete(exit_progress_timer_);
             exit_progress_timer_ = nullptr;
@@ -234,6 +240,13 @@ private:
                     return true;
                 }
             } else if (page == model::AppPage::KeyDetail) {
+                if (view_model_.handle_key_pin_key(key)) {
+                    return true;
+                }
+                if (key == 's' || key == 'S') {
+                    view_model_.begin_key_pin();
+                    return true;
+                }
                 if (key == LV_KEY_UP || key == LV_KEY_LEFT || key == 'f' || key == 'F' ||
                     key == 'z' || key == 'Z') {
                     view_model_.scroll_detail(-1);
@@ -357,6 +370,18 @@ private:
         exit_armed_ = false;
     }
 
+    static void prompt_cb(lv_observer_t* observer, lv_subject_t*) {
+        auto* self = static_cast<ShortcutController*>(lv_observer_get_user_data(observer));
+        if (!self || !self->toast_) {
+            return;
+        }
+        const char* text = lv_subject_get_string(self->view_model_.prompt_subject());
+        if (!text || text[0] == '\0') {
+            return;
+        }
+        self->toast_->show(text, view::widgets::ToastTone::Warning, 2400);
+    }
+
     static bool global_key_listener(uint32_t key,
                                     const char*,
                                     bool long_pressed,
@@ -375,6 +400,7 @@ private:
     viewmodel::BaseViewModel& view_model_;
     std::unique_ptr<view::widgets::Toast> toast_;
     std::unique_ptr<view::widgets::HelpPopup> help_popup_;
+    lv_observer_t* prompt_observer_{nullptr};
     lv_timer_t* exit_progress_timer_{nullptr};
     uint32_t exit_key_pressed_{0};
     bool exit_armed_{false};

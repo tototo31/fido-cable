@@ -15,7 +15,8 @@ const lv_font_t* font_or(const lv_font_t* font, const lv_font_t* fallback) {
 }
 
 bool is_section_title(const std::string& line) {
-    return line == "Versions" || line == "AAGUID" || line == "Options" || line == "Extensions" || line == "USB";
+    return line == "Versions" || line == "AAGUID" || line == "Options" || line == "Extensions" ||
+           line == "USB" || line == "PIN";
 }
 
 std::vector<std::string> split_blocks(const std::string& text) {
@@ -128,6 +129,43 @@ void KeyDetailScreen::build_content(lv_obj_t* content) {
     reactive::observe_obj(content, view_model().dark_mode_subject(), theme_changed_cb, this);
     reactive::observe_obj(content, view_model().accent_subject(), theme_changed_cb, this);
     reactive::observe_obj(status_chip_, view_model().status_subject(), status_changed_cb, this);
+
+    pin_card_ = lv_obj_create(content);
+    lv_obj_remove_style_all(pin_card_);
+    lv_obj_set_width(pin_card_, LV_PCT(100));
+    lv_obj_set_height(pin_card_, 48);
+    lv_obj_set_style_margin_left(pin_card_, 8, 0);
+    lv_obj_set_style_margin_right(pin_card_, 8, 0);
+    lv_obj_set_style_margin_top(pin_card_, 8, 0);
+    lv_obj_set_style_radius(pin_card_, 8, 0);
+    lv_obj_set_style_border_width(pin_card_, 1, 0);
+    lv_obj_set_flex_flow(pin_card_, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(pin_card_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(pin_card_, 6, 0);
+    lv_obj_add_flag(pin_card_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(pin_card_, LV_OBJ_FLAG_SCROLLABLE);
+
+    pin_caption_ = lv_label_create(pin_card_);
+    lv_obj_set_style_text_font(pin_caption_, status_font_, 0);
+
+    for (auto& pip : pin_pips_) {
+        pip = lv_obj_create(pin_card_);
+        lv_obj_remove_style_all(pip);
+        lv_obj_set_size(pip, 10, 10);
+        lv_obj_set_style_radius(pip, LV_RADIUS_CIRCLE, 0);
+        lv_obj_add_flag(pip, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(pip, LV_OBJ_FLAG_SCROLLABLE);
+    }
+
+    pin_count_ = lv_label_create(pin_card_);
+    lv_obj_set_style_text_font(pin_count_, header_font_, 0);
+    lv_obj_add_flag(pin_count_, LV_OBJ_FLAG_HIDDEN);
+
+    reactive::observe_obj(pin_card_, view_model().key_pin_length_subject(), pin_changed_cb, this);
+    reactive::observe_obj(pin_card_, view_model().status_subject(), pin_changed_cb, this);
+    reactive::observe_obj(pin_card_, view_model().dark_mode_subject(), pin_changed_cb, this);
+    reactive::observe_obj(pin_card_, view_model().accent_subject(), pin_changed_cb, this);
+    paint_pin();
 }
 
 void KeyDetailScreen::paint_status() {
@@ -138,14 +176,70 @@ void KeyDetailScreen::paint_status() {
     const std::string status = raw ? raw : "";
     const auto colors = view::palette(view_model().is_dark_mode(), view_model().accent());
     lv_color_t color = colors.error;
-    if (status.find("OK") != std::string::npos) {
+    if (status.find("OK") != std::string::npos || status == "PIN set" || status == "PIN changed") {
         color = colors.success;
-    } else if (status.find("Probing") != std::string::npos) {
+    } else if (status.find("Probing") != std::string::npos || status == "Insert a USB key" ||
+               status == "Touch the key" || status == "Current PIN" || status == "New PIN" ||
+               status == "Repeat new PIN") {
         color = colors.primary;
     }
     lv_obj_set_style_bg_color(status_chip_, color, 0);
     lv_obj_set_style_bg_opa(status_chip_, LV_OPA_20, 0);
     lv_obj_set_style_text_color(status_label_, color, 0);
+}
+
+void KeyDetailScreen::paint_pin() {
+    if (!pin_card_ || !scroll_) {
+        return;
+    }
+    const int length = lv_subject_get_int(view_model().key_pin_length_subject());
+    const bool entering = length >= 0;
+    if (entering) {
+        lv_obj_add_flag(scroll_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(pin_card_, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_remove_flag(scroll_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(pin_card_, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+
+    const auto colors = view::palette(view_model().is_dark_mode(), view_model().accent());
+    const char* status = lv_subject_get_string(view_model().status_subject());
+    const char* caption = "PIN";
+    if (status && status[0] != '\0') {
+        caption = status;
+    }
+    lv_obj_set_style_bg_color(pin_card_, colors.button, 0);
+    lv_obj_set_style_bg_opa(pin_card_, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(pin_card_, colors.primary, 0);
+    lv_label_set_text(pin_caption_, caption);
+    lv_obj_set_style_text_color(pin_caption_, colors.text, 0);
+
+    constexpr int kVisible = static_cast<int>(sizeof(pin_pips_) / sizeof(pin_pips_[0]));
+    for (int i = 0; i < kVisible; ++i) {
+        auto* pip = pin_pips_[static_cast<size_t>(i)];
+        if (length > 0 && i < length) {
+            lv_obj_remove_flag(pip, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_style_bg_color(pip, colors.primary, 0);
+            lv_obj_set_style_bg_opa(pip, LV_OPA_COVER, 0);
+        } else {
+            lv_obj_add_flag(pip, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    if (length > kVisible) {
+        lv_obj_remove_flag(pin_count_, LV_OBJ_FLAG_HIDDEN);
+        lv_label_set_text_fmt(pin_count_, "%d", length);
+        lv_obj_set_style_text_color(pin_count_, colors.primary, 0);
+    } else {
+        lv_obj_add_flag(pin_count_, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+void KeyDetailScreen::pin_changed_cb(lv_observer_t* observer, lv_subject_t*) {
+    auto* screen = static_cast<KeyDetailScreen*>(lv_observer_get_user_data(observer));
+    if (screen) {
+        screen->paint_pin();
+    }
 }
 
 void KeyDetailScreen::rebuild_detail(bool reset_scroll) {

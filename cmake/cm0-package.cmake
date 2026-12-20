@@ -35,7 +35,7 @@ install(TARGETS ${PROJECT_NAME}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/config/fido-bt-scanner.conf"
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/config/fido-cable.conf"
     DESTINATION "/etc"
 )
 
@@ -54,7 +54,7 @@ install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/assets/images/"
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/assets/images/"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/APPLaunch/share/images"
     FILES_MATCHING
-    PATTERN "fido-bt-scanner*.png"
+    PATTERN "fido-cable*.png"
 )
 
 install(FILES "${APP_GENERATED_DIR}/${PROJECT_NAME}.desktop"
@@ -81,6 +81,7 @@ install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tools/cable-auth/"
     FILES_MATCHING
     PATTERN "*.py"
     PATTERN "pyproject.toml"
+    PATTERN "__pycache__" EXCLUDE
 )
 
 set(CPACK_GENERATOR "DEB")
@@ -94,9 +95,7 @@ set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
 set(CPACK_PACKAGE_FILE_NAME "${APP_DISPLAY_NAME}_${PROJECT_VERSION}_${APP_DEBIAN_REVISION}_${APP_DEBIAN_ARCHITECTURE}")
 set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/LICENSE.txt")
 
-string(TOLOWER "${APP_DISPLAY_NAME}" APP_DEBIAN_PACKAGE_NAME)
-string(REGEX REPLACE "[^a-z0-9+.-]" "-" APP_DEBIAN_PACKAGE_NAME "${APP_DEBIAN_PACKAGE_NAME}")
-set(CPACK_DEBIAN_PACKAGE_NAME "${APP_DEBIAN_PACKAGE_NAME}")
+set(CPACK_DEBIAN_PACKAGE_NAME "fido-cable")
 # Display-name rename from "FIDO Scanner" (Debian package fido-scanner).
 set(CPACK_DEBIAN_PACKAGE_REPLACES "fido-scanner")
 set(CPACK_DEBIAN_PACKAGE_CONFLICTS "fido-scanner")

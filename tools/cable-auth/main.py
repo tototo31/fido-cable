@@ -204,7 +204,8 @@ CTAP_ERR_CREDENTIAL_EXCLUDED = 0x19
 CTAP_ERR_NO_CREDENTIALS      = 0x2E
 CTAP_ERR_NOT_ALLOWED         = 0x30
 CTAP_ERR_PIN_INVALID         = 0x31
-CTAP_ERR_PIN_AUTH_INVALID    = 0x32
+CTAP_ERR_PIN_BLOCKED         = 0x32
+CTAP_ERR_PIN_AUTH_INVALID    = 0x33
 CTAP_ERR_PIN_REQUIRED        = 0x36
 CTAP_FRAME_SHUTDOWN          = 0x00
 CTAP_FRAME_CTAP              = 0x01
@@ -227,13 +228,91 @@ CTAP_STATUS_NAMES = {
     CTAP_ERR_NO_CREDENTIALS:      "CTAP2_ERR_NO_CREDENTIALS",
     CTAP_ERR_NOT_ALLOWED:         "CTAP2_ERR_NOT_ALLOWED",
     CTAP_ERR_PIN_INVALID:         "CTAP2_ERR_PIN_INVALID",
+    CTAP_ERR_PIN_BLOCKED:         "CTAP2_ERR_PIN_BLOCKED",
     CTAP_ERR_PIN_AUTH_INVALID:    "CTAP2_ERR_PIN_AUTH_INVALID",
     CTAP_ERR_PIN_REQUIRED:        "CTAP2_ERR_PIN_REQUIRED",
 }
 
+# Same wording as fido::ctap_status_text. Codes follow libfido2 / CTAP 2.1.
+_CTAP_ERROR_PHRASES = {
+    0x01: "Command not supported",
+    0x02: "Invalid parameter",
+    0x03: "Invalid length",
+    0x04: "Message out of sequence",
+    0x05: "Key timed out",
+    0x06: "Key is busy",
+    0x0A: "Channel lock required",
+    0x0B: "Wrong channel",
+    0x11: "Unexpected data type",
+    0x12: "Could not parse request",
+    0x14: "Missing field",
+    0x15: "Limit exceeded",
+    0x16: "Extension not supported",
+    0x17: "Fingerprint storage full",
+    0x18: "Blob storage full",
+    0x19: "Passkey already on key",
+    0x21: "Key still processing",
+    0x22: "Credential not valid",
+    0x23: "Waiting on the key",
+    0x24: "Operation in progress",
+    0x25: "Nothing to cancel",
+    0x26: "Algorithm not supported",
+    0x27: "Key denied the request",
+    0x28: "Key storage is full",
+    0x29: "Key is not busy",
+    0x2A: "No operation pending",
+    0x2B: "Option not supported",
+    0x2C: "Option not valid",
+    0x2D: "Touch was cancelled",
+    0x2E: "No passkey for this site",
+    0x2F: "Touch timed out",
+    0x30: "Not allowed",
+    0x31: "Wrong PIN",
+    0x32: "PIN blocked, too many tries",
+    0x33: "PIN check failed",
+    0x34: "PIN checks are blocked",
+    0x35: "No PIN set on this key",
+    0x36: "PIN required",
+    0x37: "PIN rejected by key policy",
+    0x38: "PIN session expired",
+    0x39: "Request too large",
+    0x3A: "Timed out waiting for key",
+    0x3B: "Touch the key",
+    0x3C: "Verification is blocked",
+    0x3D: "Integrity check failed",
+    0x3E: "Unknown subcommand",
+    0x3F: "Verification failed",
+    0x40: "Permission denied",
+    0x7F: "Unspecified key error",
+}
+
+
+def _ctap_error_phrase(code: int) -> str:
+    phrase = _CTAP_ERROR_PHRASES.get(code)
+    if phrase is None:
+        if 0xE0 <= code <= 0xEF:
+            phrase = "Extension error"
+        elif 0xF0 <= code <= 0xFF:
+            phrase = "Vendor key error"
+        else:
+            phrase = "Unrecognized error"
+    return f"{phrase} (0x{code:02x})"
+
+
+def _log_key_error(code: int) -> None:
+    """STATUS line the session screen shows. Wrong-PIN lines reopen the PIN card."""
+    if code == CTAP_ERR_PIN_INVALID:
+        logging.info("STATUS: Key error: Wrong PIN — type PIN again (0x31)")
+        return
+    if code == CTAP_ERR_PIN_AUTH_INVALID:
+        logging.info("STATUS: Key error: PIN check failed — type PIN again (0x33)")
+        return
+    logging.info("STATUS: Key error: %s", _ctap_error_phrase(code))
+
 # Chrome hybrid never runs ClientPIN over the tunnel; UV is expected to be
 # satisfied locally. Advertise uv:true and strip clientPin from getInfo, then
-# inject pinUvAuthParam against the USB key ourselves.
+# inject pinUvAuthParam against the USB key only when the CTAP request asks
+# for UV, or when the key itself returns PIN_REQUIRED.
 # PIN is accepted only via the private FIDO_PIN_FD pipe from the parent app —
 # never from env vars or on-disk files.
 
@@ -475,9 +554,8 @@ def _pin_fd() -> int | None:
     return fd
 
 
-# Session-scoped PIN held only in memory (never written to disk). Safari/iOS
-# cancels hybrid ceremonies that stall on interactive UV, so we collect the PIN
-# as early as possible and inject it the moment CTAP arrives.
+# Session-scoped PIN held only in memory (never written to disk). Collect it
+# only after a CTAP request asks for user verification.
 _session_pin: str | None = None
 _session_pin_lock = threading.Lock()
 _session_pin_event = threading.Event()
@@ -632,7 +710,8 @@ def _usb_call_raw(request: bytes) -> bytes:
     try:
         return usb_device.call(CTAPHID.CBOR, request)
     except CtapError as exc:
-        logging.error("USB device error: %s", exc)
+        logging.debug("USB device error: %s", exc)
+        _log_key_error(exc.code)
         return bytes([exc.code])
     except OSError as exc:
         logging.error("USB device I/O error: %s", exc)
@@ -704,59 +783,31 @@ def _obtain_pin_token(ctap: Ctap2, pin: str, cmd: int, body: dict):
     raise CtapError(CTAP_ERR_NOT_ALLOWED)
 
 
-def _usb_make_cred_or_assert(request: bytes) -> bytes:
-    """PIN-unlock + makeCredential/getAssertion using fido2 encoding (not cbor2)."""
-    cmd = request[0]
+def _usb_options() -> dict:
     try:
-        body = fido_cbor.decode(request[1:]) if len(request) > 1 else {}
-    except Exception:
-        try:
-            body = loads(request[1:]) if len(request) > 1 else {}
-        except Exception as exc:
-            logging.warning("PIN inject: CBOR decode failed: %s", exc)
-            return bytes([CTAP_ERR_INVALID_COMMAND])
+        info = Ctap2(usb_device).get_info()
+        options = getattr(info, "options", None)
+        if options is None and hasattr(info, "get"):
+            options = info.get("options") or info.get(4)
+        return dict(options or {})
+    except Exception as exc:
+        logging.warning("USB getInfo failed: %s", exc)
+        return {}
 
-    if not isinstance(body, dict):
-        return bytes([CTAP_ERR_INVALID_COMMAND])
-    body = _normalize_ctap_map(body)
 
-    options_key = 7 if cmd == CTAP_MAKE_CREDENTIAL else 5
-    param_key = 8 if cmd == CTAP_MAKE_CREDENTIAL else 6
-    proto_key = 9 if cmd == CTAP_MAKE_CREDENTIAL else 7
-    cdh_key = 1 if cmd == CTAP_MAKE_CREDENTIAL else 2
-    client_data_hash = body.get(cdh_key)
+def _usb_client_pin_set() -> bool:
+    return bool(_usb_options().get("clientPin"))
 
-    options = dict(body.get(options_key) or {})
-    # Hybrid platforms set uv:true but USB keys need clientPin instead.
-    if "uv" in options:
-        options.pop("uv", None)
-        if options:
-            body[options_key] = options
-        else:
-            body.pop(options_key, None)
 
-    if body.get(param_key):
-        # Already has PIN/UV auth — still send via fido2 encoder.
-        try:
-            ctap = Ctap2(usb_device)
-            logging.info("STATUS: Touch USB key now")
-            result = ctap.send_cbor(cmd, body)
-            logging.info("STATUS: Key confirmed")
-            return bytes([CTAP_STATUS_OK]) + fido_cbor.encode(result)
-        except CtapError as exc:
-            logging.info("STATUS: Key error %s",
-                         CTAP_STATUS_NAMES.get(exc.code, f"0x{exc.code:02x}"))
-            return bytes([exc.code])
+def _send_usb_ctap(cmd: int, body: dict) -> bytes:
+    ctap = Ctap2(usb_device)
+    logging.info("STATUS: Touch USB key now")
+    result = ctap.send_cbor(cmd, body)
+    logging.info("STATUS: Key confirmed")
+    return bytes([CTAP_STATUS_OK]) + fido_cbor.encode(result)
 
-    if not isinstance(client_data_hash, (bytes, bytearray)):
-        logging.error("PIN inject: missing clientDataHash")
-        return bytes([CTAP_ERR_INVALID_PARAMETER])
-    cdh = bytes(client_data_hash)
-    if len(cdh) != 32:
-        logging.error("PIN inject: clientDataHash length %d (want 32)", len(cdh))
-        return bytes([CTAP_ERR_INVALID_LENGTH])
-    body[cdh_key] = cdh
 
+def _inject_pin_and_send(cmd: int, body: dict, cdh: bytes, param_key: int, proto_key: int) -> bytes:
     pin = _wait_for_pin()
     if not pin:
         logging.info("STATUS: PIN missing — auth cannot proceed")
@@ -782,20 +833,78 @@ def _usb_make_cred_or_assert(request: bytes) -> bytes:
             client_pin.protocol.VERSION,
             len(param),
         )
-        logging.info("STATUS: Touch USB key now")
-        result = ctap.send_cbor(cmd, body)
-        logging.info("STATUS: Key confirmed")
-        return bytes([CTAP_STATUS_OK]) + fido_cbor.encode(result)
+        return _send_usb_ctap(cmd, body)
     except CtapError as exc:
         logging.error("USB make/assert failed: %s", exc)
-        name = CTAP_STATUS_NAMES.get(exc.code, f"0x{exc.code:02x}")
-        if exc.code in (CTAP_ERR_PIN_INVALID, CTAP_ERR_PIN_AUTH_INVALID):
-            logging.info("STATUS: PIN rejected — type PIN again")
-        else:
-            logging.info("STATUS: Key error %s", name)
+        _log_key_error(exc.code)
         return bytes([exc.code])
     finally:
         pin = None
+
+
+def _usb_make_cred_or_assert(request: bytes) -> bytes:
+    """Relay makeCredential/getAssertion, asking for a PIN only when needed."""
+    cmd = request[0]
+    try:
+        body = fido_cbor.decode(request[1:]) if len(request) > 1 else {}
+    except Exception:
+        try:
+            body = loads(request[1:]) if len(request) > 1 else {}
+        except Exception as exc:
+            logging.warning("PIN inject: CBOR decode failed: %s", exc)
+            return bytes([CTAP_ERR_INVALID_COMMAND])
+
+    if not isinstance(body, dict):
+        return bytes([CTAP_ERR_INVALID_COMMAND])
+    body = _normalize_ctap_map(body)
+
+    options_key = 7 if cmd == CTAP_MAKE_CREDENTIAL else 5
+    param_key = 8 if cmd == CTAP_MAKE_CREDENTIAL else 6
+    proto_key = 9 if cmd == CTAP_MAKE_CREDENTIAL else 7
+    cdh_key = 1 if cmd == CTAP_MAKE_CREDENTIAL else 2
+    client_data_hash = body.get(cdh_key)
+
+    options = dict(body.get(options_key) or {})
+    uv_requested = bool(options.get("uv"))
+    # Hybrid platforms set uv:true but USB keys need clientPin instead.
+    if "uv" in options:
+        options.pop("uv", None)
+        if options:
+            body[options_key] = options
+        else:
+            body.pop(options_key, None)
+
+    if body.get(param_key):
+        # Already has PIN/UV auth — still send via fido2 encoder.
+        try:
+            return _send_usb_ctap(cmd, body)
+        except CtapError as exc:
+            _log_key_error(exc.code)
+            return bytes([exc.code])
+
+    if not isinstance(client_data_hash, (bytes, bytearray)):
+        logging.error("PIN inject: missing clientDataHash")
+        return bytes([CTAP_ERR_INVALID_PARAMETER])
+    cdh = bytes(client_data_hash)
+    if len(cdh) != 32:
+        logging.error("PIN inject: clientDataHash length %d (want 32)", len(cdh))
+        return bytes([CTAP_ERR_INVALID_LENGTH])
+    body[cdh_key] = cdh
+
+    pin_set = _usb_client_pin_set()
+    if uv_requested and pin_set:
+        logging.info("CTAP request asked for UV — PIN required")
+        return _inject_pin_and_send(cmd, body, cdh, param_key, proto_key)
+
+    try:
+        return _send_usb_ctap(cmd, body)
+    except CtapError as exc:
+        if exc.code == CTAP_ERR_PIN_REQUIRED and pin_set:
+            logging.info("USB key asked for PIN — requesting it now")
+            return _inject_pin_and_send(cmd, body, cdh, param_key, proto_key)
+        logging.error("USB make/assert failed: %s", exc)
+        _log_key_error(exc.code)
+        return bytes([exc.code])
 
 
 def dispatch_ctap(request: bytes) -> bytes:
@@ -840,7 +949,7 @@ def _status_for_ctap_request(payload: bytes) -> str:
         return "Waiting on USB key"
     cmd = payload[0]
     if cmd == CTAP_GET_ASSERTION:
-        return "Awaiting PIN/touch on USB key"
+        return "Awaiting touch on USB key"
     if cmd == CTAP_MAKE_CREDENTIAL:
         return "Awaiting register confirm on USB key"
     if cmd == CTAP_GET_INFO:
@@ -933,11 +1042,7 @@ async def handler(websocket):
     await websocket.send(_channel_encrypt(send_cipher, post_handshake))
     logging.debug("Sent post-handshake cached getInfo.")
 
-    # Now the phone should show "Finish on other device". Ask for PIN so it is
-    # ready before makeCredential/getAssertion (keepalives cover any wait).
-    if not _session_pin_event.is_set():
-        logging.info("STATUS: Type USB key PIN, Enter to unlock")
-
+    # PIN is requested later only if the CTAP ceremony asks for UV.
     # CTAP request/response loop.
     # Each frame: decrypt -> unpad -> [type_byte(0x01)] || ctap_request
     #             encrypt  <- pad  <- [type_byte(0x01)] || ctap_response

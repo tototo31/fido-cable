@@ -69,7 +69,7 @@ void KeysScreen::build_content(lv_obj_t* content) {
 }
 
 void KeysScreen::apply_source() {
-    const bool show_pcsc = view_model().showing_pcsc() && view_model().pcsc_available();
+    const bool show_pcsc = view_model().showing_pcsc();
     if (show_pcsc) {
         lv_obj_add_flag(status_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(list_, LV_OBJ_FLAG_HIDDEN);
@@ -85,7 +85,7 @@ void KeysScreen::apply_source() {
     lv_obj_add_flag(pcsc_list_, LV_OBJ_FLAG_HIDDEN);
     if (view_model().card_row_selected()) {
         lv_label_set_text(hint_, "5=PC/SC  F/X=select  6=scan  7=color");
-    } else if (view_model().pcsc_available()) {
+    } else if (view_model().pcsc_supported()) {
         lv_label_set_text(hint_, "5=PC/SC  F/X=select  6=scan  7=color");
     } else {
         lv_label_set_text(hint_, "F/X=select  6=scan  7=color");

@@ -38,9 +38,13 @@ Screens:
 - **Keys**: USB hidraw FIDO keys. A present or mute PC/SC card is an extra row on the same list. `F`/`X` move the selection. `Enter`, `S`, or key `6` starts the QR scanner. Key `8` opens Key Info for the selected key, or reads the selected card. Hold `4` or `ESC` to exit. `Fn+H` opens keyboard help.
 - **Readers**: key `5`, when `pcscd` is available, replaces the key list with the CCID reader list. Key `5` returns to the USB keys. Key `8` reads a card. `R` refreshes.
 - **Card**: ATR and T=0 or T=1 protocol for the selected card. `F`/`X` scroll. `Enter` or `R` reads again. `ESC` returns to Keys.
-- **Key Info**: CTAPHID `getInfo` for the selected key. `F`/`X` scroll. `Enter` probes again. `R` retries. `ESC` returns to Keys.
+- **Key Info**: CTAPHID `getInfo` for the selected key. `F`/`X` scroll. `Enter` probes again. `R` retries. `S` starts set or change PIN. `ESC` returns to Keys.
 - **Scan QR**: camera preview and `FIDO:/` decode. `ESC` cancels. Desktop builds emit a sample URI.
-- **Hybrid**: caBLE session status. `Enter` proxies `getInfo` through the USB key. `R` restarts. During PIN entry, `Enter` submits and backspace deletes a digit.
+- **Hybrid**: caBLE session status. `Enter` proxies `getInfo` through the USB key. `R` restarts. The session asks for the USB key PIN only when the CTAP request asks for user verification. During PIN entry, `Enter` submits and backspace deletes a digit.
+
+### Key Info PIN
+
+On Key Info, `S` starts set or change. If a PIN is already set, enter the current PIN, then the new PIN, then repeat the new PIN. If no PIN is set, enter the new PIN, then repeat it. Each PIN is 4 to 63 characters. `Enter` advances, backspace deletes, and `ESC` cancels. Touch the key when asked. Desktop mock keys cannot set a PIN.
 
 ### Device notes
 
@@ -48,7 +52,7 @@ Screens:
 - Device builds list only real hidraw FIDO keys. The desktop mock key is not shown.
 - When `pcscd` is running, card rows join the Keys list, and key `5` opens the reader list. That button stays empty while the daemon is down. Desktop builds never offer the toggle. A virtual NFC bridge row is labeled from the reader and the card name.
 - `/dev/hidraw*` may require `udev` rules or membership in a group that can open hidraw.
-- Live BlueZ advertisement + Noise/WSS tunnel completion is scaffolded in `src/fido/cable_session.*`; desktop/mock mode exercises the CTAP proxy path end-to-end.
+- The live caBLE path is the packaged Python helper at `/usr/share/fido-cable/cable-auth/main.py`. It handles BLE advertisement, the tunnel, and USB CTAP. Desktop builds still use the local mock `getInfo` path.
 
 ## Repository Layout
 
@@ -58,8 +62,9 @@ Screens:
 │   ├── applications/       # Desktop/app launcher metadata
 │   ├── audio/              # Audio resources
 │   ├── fonts/              # TTF fonts loaded through FreeType
-│   └── images/             # Image resources
-├── screenshot/             # Older desktop-simulator captures; they still show the template UI
+│   └── images/             # Image resources, including fido-cable.png, fido-cable_80.png, and fido-cable_100.png
+├── config/                 # Theme defaults in fido-cable.conf
+├── screenshot/             # Old Template Hello World captures; they still show the template UI and are not store-ready
 ├── src/
 │   ├── app/                # Application lifecycle, asset loading, screen management
 │   ├── config/             # LVGL config headers for desktop and device builds
@@ -73,6 +78,8 @@ Screens:
 │   │   └── widgets/        # Reusable LVGL widgets such as nav bar and icon button
 │   ├── viewmodel/          # BaseViewModel and UI-facing actions/state subjects
 │   └── main.cpp            # Program entry point
+├── tools/
+│   └── cable-auth/         # Packaged Python helper for live BLE advert, tunnel, and USB CTAP
 ├── CMakeLists.txt          # Build graph, dependencies, options, targets
 ├── CMakePresets.json       # Desktop/device configure and build presets
 └── README.md
@@ -90,6 +97,7 @@ Screens:
 - `src/reactive/bindings.*`: helper bindings for labels, theme, widget values, flags, states, and events.
 - `src/view/widgets/navbar.*`: bottom navigation bar and icon-button action mapping.
 - `src/view/widgets/icon_button.*`: transparent icon button with font/color/theme support.
+- `tools/cable-auth/main.py`: live caBLE helper installed to `/usr/share/fido-cable/cable-auth/main.py`.
 
 ## Build Options
 
@@ -98,9 +106,9 @@ Common CMake cache options:
 | Option | Default | Description |
 | --- | --- | --- |
 | `USE_DESKTOP` | `ON` | Build SDL desktop simulator when `ON`; build embedded Linux target when `OFF`. |
-| `APP_NAME` | `fido-bt-scanner` | Application name used by installed asset lookup. |
+| `APP_NAME` | `fido-cable` | Application name used by installed asset lookup. |
 | `APP_ASSETS_ROOT` | empty | Optional runtime asset root. Expected layout includes `fonts/`, `images/`, etc. |
-| `APP_CONFIG_FILE` | platform default | Optional config path. Defaults to `config/fido-bt-scanner.conf` for desktop builds and `/etc/fido-bt-scanner.conf` for device builds. |
+| `APP_CONFIG_FILE` | platform default | Optional config path. Defaults to `config/fido-cable.conf` for desktop builds and `/etc/fido-cable.conf` for device builds. |
 | `APP_KEY_INPUT_DEVICE` | empty | Optional Linux evdev device path, e.g. `/dev/input/event0`. Empty means auto-scan `/dev/input/event*`. |
 | `APP_FRAMEBUFFER_DEVICE` | `/dev/fb0` | Linux framebuffer device used by embedded builds when `APP_USE_DRM=OFF`. |
 | `APP_USE_DRM` | `OFF` | Use LVGL's Linux DRM/KMS backend instead of fbdev for embedded builds. |
@@ -113,7 +121,7 @@ Asset lookup order:
 2. source-tree `assets/` for development
 3. `/usr/share/<APP_NAME>/` for installed deployments
 
-Theme and highlight color are configured in `config/fido-bt-scanner.conf`:
+Theme and highlight color are configured in `config/fido-cable.conf`:
 
 ```ini
 [application]
@@ -125,7 +133,7 @@ accent=0
 
 On the Keys page, key `7` is the sun/moon button. A tap cycles the accent. Holding it switches light and dark mode and does not also change the accent. The icon, the selected row, and the help labels use the current accent.
 
-Installed device builds load `/etc/fido-bt-scanner.conf` when no user file exists. Changing the theme writes `$XDG_CONFIG_HOME/fido-bt-scanner/fido-bt-scanner.conf`, or `~/.config/fido-bt-scanner/fido-bt-scanner.conf` when `XDG_CONFIG_HOME` is not set. That user file takes precedence on the next launch. Desktop builds read and write `config/fido-bt-scanner.conf`.
+Installed device builds load `/etc/fido-cable.conf` when no user file exists. Changing the theme writes `$XDG_CONFIG_HOME/fido-cable/fido-cable.conf`, or `~/.config/fido-cable/fido-cable.conf` when `XDG_CONFIG_HOME` is not set. That user file takes precedence on the next launch. Desktop builds read and write `config/fido-cable.conf`.
 
 ## Desktop Builds
 
@@ -185,9 +193,9 @@ cmake --build --preset linux-x86-64-dbg
 Run:
 
 ```shell
-./build/linux-x86-64/Debug/fido-bt-scanner
+./build/linux-x86-64/Debug/fido-cable
 # or launch release build
-# ./build/linux-x86-64/Release/fido-bt-scanner
+# ./build/linux-x86-64/Release/fido-cable
 ```
 
 ### macOS Desktop
@@ -230,9 +238,9 @@ cmake --build --preset darwin-arm64-dbg
 Run:
 
 ```shell
-./build/darwin-arm64/Debug/fido-bt-scanner
+./build/darwin-arm64/Debug/fido-cable
 # or launch release build
-# ./build/darwin-arm64/Release/fido-bt-scanner
+# ./build/darwin-arm64/Release/fido-cable
 ```
 
 For Intel macOS, use the `darwin-x86-64` configure preset and matching build preset:
@@ -242,9 +250,9 @@ cmake --preset darwin-x86-64
 cmake --build --preset darwin-x86-64-dbg
 # alternatively, you can run release build
 # cmake --build --preset darwin-x86-64-rel
-./build/darwin-x86-64/Debug/fido-bt-scanner
+./build/darwin-x86-64/Debug/fido-cable
 # or launch release build
-# ./build/darwin-x86-64/Release/fido-bt-scanner
+# ./build/darwin-x86-64/Release/fido-cable
 ```
 
 ### Windows Desktop
@@ -310,11 +318,11 @@ Configure and build with MSVC:
 ```powershell
 cmake --preset win32-msvc
 cmake --build --preset win32-msvc-dbg
-.\build\msvc\Debug\fido-bt-scanner.exe
+.\build\msvc\Debug\fido-cable.exe
 
 # alternatively for release build
 # cmake --build --preset win32-msvc-rel
-# .\build\msvc\Release\fido-bt-scanner.exe
+# .\build\msvc\Release\fido-cable.exe
 ```
 
 Configure and build with MinGW-w64:
@@ -339,11 +347,11 @@ Configure and build with MinGW-w64:
 ```powershell
 cmake --preset win32-mingw64
 cmake --build --preset win32-mingw64-dbg
-.\build\mingw64\Debug\fido-bt-scanner.exe
+.\build\mingw64\Debug\fido-cable.exe
 
 # alternatively for release build
 # cmake --build --preset win32-mingw64-rel
-#.\build\mingw64\Release\fido-bt-scanner.exe
+#.\build\mingw64\Release\fido-cable.exe
 ```
 > [!NOTE]
 > `VCPKG` will handle the dependencies during CMake configuration process automatically, 
@@ -394,7 +402,7 @@ REMOTE_USER=<user> REMOTE_HOST=<device-ip> ./deploy.sh
 
 By default, the debian package is copied to '$HOME' folder, normally it's under '/home/\<user\>'.
 
-On your device, install the copied package with `apt` and replace the package file name with the one you copied:
+On your device, check the runtime packages first, then install the copied package with `apt` and replace the package file name with the one you copied:
 
 ```shell
 sudo apt install --no-install-recommends "./Fido CaBLE_0.5.0_rev1_arm64.deb"
@@ -406,6 +414,21 @@ The filename contains a space, so keep the quotes. Replacing a copy of the same 
 sudo apt-get install --reinstall --no-install-recommends -y "./Fido CaBLE_0.5.0_rev1_arm64.deb"
 ```
 
+## Check device runtime packages
+
+On the Cardputer, after copying the `.deb`, check the runtime packages **before** installing. The best method is to query the Debian dependencies of the package on the device.
+
+```shell
+apt-cache policy python3-fido2 python3-cbor2 python3-cryptography python3-dbus python3-gi python3-websockets bluez libcamera0.8 libzbar0t64 libpcsclite1
+```
+
+Or simulate the install and read which of those packages would be pulled in:
+
+```shell
+sudo apt-get install --no-install-recommends -s "./Fido CaBLE_0.5.0_rev1_arm64.deb"
+```
+
+Each listed package should show a candidate version. `pcscd` is optional and is not a hard `Depends`. The Readers key stays empty while that daemon is down.
 
 ## Development Guide
 
@@ -424,7 +447,7 @@ On the Keys page, the bottom bar maps keys `4` through `8` from left to right:
 | `R` | Refresh the list, retry a probe or card read, or restart a hybrid session. |
 | `Fn+H` | Open or close keyboard help. `ESC` closes it. |
 
-Other pages replace the icon bar with the shortcuts for that page. Scan uses `ESC` to cancel. Hybrid uses `Enter` to proxy `getInfo`.
+Other pages replace the icon bar with the shortcuts for that page. Scan uses `ESC` to cancel. Hybrid uses `Enter` to proxy `getInfo`. On Key Info, `S` starts set or change PIN.
 
 ### Adding a Screen
 
@@ -478,18 +501,21 @@ Default example:
 dist/Fido CaBLE_0.5.0_rev1_arm64.deb
 ```
 
-The Debian package name is `fido-cable`. It replaces the earlier `fido-scanner` package. The executable, launcher, and config paths stay `fido-bt-scanner`.
+The Debian package name is `fido-cable`. It replaces the earlier `fido-scanner` package. The CMake project, executable, config, and share directory are also `fido-cable`.
 
 Package layout:
 
 | Path | Content |
 | --- | --- |
-| `/usr/bin/fido-bt-scanner` | Application executable. |
-| `/etc/fido-bt-scanner.conf` | System-default settings: startup theme and highlight accent. |
-| `/usr/share/fido-bt-scanner/` | Runtime assets: fonts, images, audio. |
-| `/usr/share/APPLaunch/applications/fido-bt-scanner.desktop` | APPLaunch launcher entry. |
-| `/usr/share/APPLaunch/share/images/fido-bt-scanner*.png` | APPLaunch launcher icons/fallbacks. |
-| `/usr/share/doc/fido-bt-scanner/` | README and third-party asset license notes. |
+| `/usr/bin/fido-cable` | Application executable. |
+| `/etc/fido-cable.conf` | System-default settings: startup theme and highlight accent. |
+| `/usr/share/fido-cable/` | Runtime assets: fonts, images, audio, and the caBLE helper. |
+| `/usr/share/fido-cable/cable-auth/main.py` | Live caBLE helper: BLE advertisement, tunnel, and USB CTAP. |
+| `/usr/share/APPLaunch/applications/fido-cable.desktop` | APPLaunch launcher entry. |
+| `/usr/share/APPLaunch/share/images/fido-cable.png` | APPLaunch launcher icon. |
+| `/usr/share/APPLaunch/share/images/fido-cable_80.png` | APPLaunch 80 px icon. |
+| `/usr/share/APPLaunch/share/images/fido-cable_100.png` | APPLaunch 100 px icon. |
+| `/usr/share/doc/fido-cable/` | README and third-party asset license notes. |
 
 Build and package:
 

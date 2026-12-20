@@ -55,7 +55,7 @@ bool authenticator_get_info(CtapHidDevice& device, GetInfoResult& out, std::stri
         return false;
     }
     if (response[0] != 0x00) {
-        error = "getInfo CTAP status " + std::to_string(response[0]);
+        error = ctap_status_text(response[0]);
         return false;
     }
 

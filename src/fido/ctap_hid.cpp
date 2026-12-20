@@ -28,6 +28,196 @@ uint32_t read_u32_be(const uint8_t* in) {
 
 } // namespace
 
+std::string ctap_status_text(uint8_t code) {
+    const char* phrase = nullptr;
+    switch (code) {
+    case 0x01:
+        phrase = "Command not supported";
+        break;
+    case 0x02:
+        phrase = "Invalid parameter";
+        break;
+    case 0x03:
+        phrase = "Invalid length";
+        break;
+    case 0x04:
+        phrase = "Message out of sequence";
+        break;
+    case 0x05:
+        phrase = "Key timed out";
+        break;
+    case 0x06:
+        phrase = "Key is busy";
+        break;
+    case 0x0A:
+        phrase = "Channel lock required";
+        break;
+    case 0x0B:
+        phrase = "Wrong channel";
+        break;
+    case 0x11:
+        phrase = "Unexpected data type";
+        break;
+    case 0x12:
+        phrase = "Could not parse request";
+        break;
+    case 0x14:
+        phrase = "Missing field";
+        break;
+    case 0x15:
+        phrase = "Limit exceeded";
+        break;
+    case 0x16:
+        phrase = "Extension not supported";
+        break;
+    case 0x17:
+        phrase = "Fingerprint storage full";
+        break;
+    case 0x18:
+        phrase = "Blob storage full";
+        break;
+    case 0x19:
+        phrase = "Passkey already on key";
+        break;
+    case 0x21:
+        phrase = "Key still processing";
+        break;
+    case 0x22:
+        phrase = "Credential not valid";
+        break;
+    case 0x23:
+        phrase = "Waiting on the key";
+        break;
+    case 0x24:
+        phrase = "Operation in progress";
+        break;
+    case 0x25:
+        phrase = "Nothing to cancel";
+        break;
+    case 0x26:
+        phrase = "Algorithm not supported";
+        break;
+    case 0x27:
+        phrase = "Key denied the request";
+        break;
+    case 0x28:
+        phrase = "Key storage is full";
+        break;
+    case 0x29:
+        phrase = "Key is not busy";
+        break;
+    case 0x2A:
+        phrase = "No operation pending";
+        break;
+    case 0x2B:
+        phrase = "Option not supported";
+        break;
+    case 0x2C:
+        phrase = "Option not valid";
+        break;
+    case 0x2D:
+        phrase = "Touch was cancelled";
+        break;
+    case 0x2E:
+        phrase = "No passkey for this site";
+        break;
+    case 0x2F:
+        phrase = "Touch timed out";
+        break;
+    case 0x30:
+        phrase = "Not allowed";
+        break;
+    case 0x31:
+        phrase = "Wrong PIN";
+        break;
+    case 0x32:
+        phrase = "PIN blocked, too many tries";
+        break;
+    case 0x33:
+        phrase = "PIN check failed";
+        break;
+    case 0x34:
+        phrase = "PIN checks are blocked";
+        break;
+    case 0x35:
+        phrase = "No PIN set on this key";
+        break;
+    case 0x36:
+        phrase = "PIN required";
+        break;
+    case 0x37:
+        phrase = "PIN rejected by key policy";
+        break;
+    case 0x38:
+        phrase = "PIN session expired";
+        break;
+    case 0x39:
+        phrase = "Request too large";
+        break;
+    case 0x3A:
+        phrase = "Timed out waiting for key";
+        break;
+    case 0x3B:
+        phrase = "Touch the key";
+        break;
+    case 0x3C:
+        phrase = "Verification is blocked";
+        break;
+    case 0x3D:
+        phrase = "Integrity check failed";
+        break;
+    case 0x3E:
+        phrase = "Unknown subcommand";
+        break;
+    case 0x3F:
+        phrase = "Verification failed";
+        break;
+    case 0x40:
+        phrase = "Permission denied";
+        break;
+    case 0x7F:
+        phrase = "Unspecified key error";
+        break;
+    default:
+        if (code >= 0xE0 && code <= 0xEF) {
+            phrase = "Extension error";
+        } else if (code >= 0xF0) {
+            phrase = "Vendor key error";
+        } else {
+            phrase = "Unrecognized error";
+        }
+        break;
+    }
+    char buf[80];
+    std::snprintf(buf, sizeof(buf), "%s (0x%02x)", phrase, code);
+    return buf;
+}
+
+static const char* hid_cmd_name(uint8_t cmd) {
+    switch (cmd & 0x7F) {
+    case kCtapHidCmdPing:
+        return "ping";
+    case 0x03:
+        return "msg";
+    case 0x04:
+        return "lock";
+    case kCtapHidCmdInit:
+        return "init";
+    case kCtapHidCmdWink:
+        return "wink";
+    case kCtapHidCmdCbor:
+        return "cbor";
+    case kCtapHidCmdCancel:
+        return "cancel";
+    case kCtapHidCmdKeepalive:
+        return "keepalive";
+    case kCtapHidCmdError:
+        return "error";
+    default:
+        return nullptr;
+    }
+}
+
 CtapHidDevice::~CtapHidDevice() {
     close();
 }
@@ -213,16 +403,28 @@ bool CtapHidDevice::recv_frames(uint8_t expected_cmd, std::vector<uint8_t>& payl
             }
             if (cmd == kCtapHidCmdError) {
                 const uint8_t code = (kHidReportSize > 7) ? frame[7] : 0;
-                error = "CTAPHID error from device code=" + std::to_string(code);
+                error = ctap_status_text(code);
                 return false;
             }
             if (cmd != want) {
-                char buf[64];
-                std::snprintf(buf,
-                              sizeof(buf),
-                              "unexpected CTAPHID command 0x%02x (expected 0x%02x)",
-                              cmd,
-                              want);
+                const char* got = hid_cmd_name(cmd);
+                const char* expected = hid_cmd_name(want);
+                char buf[96];
+                if (got && expected) {
+                    std::snprintf(buf,
+                                  sizeof(buf),
+                                  "Unexpected %s (0x%02x), expected %s (0x%02x)",
+                                  got,
+                                  cmd,
+                                  expected,
+                                  want);
+                } else {
+                    std::snprintf(buf,
+                                  sizeof(buf),
+                                  "Unexpected key message 0x%02x, expected 0x%02x",
+                                  cmd,
+                                  want);
+                }
                 error = buf;
                 return false;
             }

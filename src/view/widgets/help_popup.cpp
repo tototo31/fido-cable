@@ -170,11 +170,20 @@ void HelpPopup::update_rows(model::AppPage page) {
         return;
     }
     if (page == model::AppPage::KeyDetail) {
+        if (view_model_.key_pin_active()) {
+            const HelpRow rows[] = {
+                {"ESC", "Cancel PIN"},
+                {"ENTER", "Next"},
+                {"BKSP", "Delete"},
+            };
+            fill("PIN", rows, std::size(rows));
+            return;
+        }
         const HelpRow rows[] = {
             {"ESC", "Back"},
             {"F/X", "Scroll"},
+            {"S", "Set or change PIN"},
             {"ENTER", "Probe again"},
-            {"R", "Retry"},
         };
         fill("INFO", rows, std::size(rows));
         return;
@@ -205,7 +214,7 @@ void HelpPopup::update_rows(model::AppPage page) {
         return;
     }
 
-    if (view_model_.showing_pcsc() && view_model_.pcsc_available()) {
+    if (view_model_.showing_pcsc()) {
         const HelpRow rows[] = {
             {"4 / ESC", "Hold to exit"},
             {"6 / ENTER", "Scan QR"},
@@ -224,13 +233,13 @@ void HelpPopup::update_rows(model::AppPage page) {
             {"6 / ENTER", "Scan QR"},
             {"8", "Read card"},
             {"7", "Color, hold mode"},
-            {view_model_.pcsc_available() ? "5" : "R",
-             view_model_.pcsc_available() ? "Readers" : "Refresh"},
+            {view_model_.pcsc_supported() ? "5" : "R",
+             view_model_.pcsc_supported() ? "Readers" : "Refresh"},
         };
         fill("KEYS", rows, std::size(rows));
         return;
     }
-    if (view_model_.pcsc_available()) {
+    if (view_model_.pcsc_supported()) {
         const HelpRow rows[] = {
             {"4 / ESC", "Hold to exit"},
             {"F/X", "Select key or card"},

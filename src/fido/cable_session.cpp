@@ -40,17 +40,18 @@ void secure_clear_string(std::string& value) {
 void scrub_legacy_plaintext_pin_files() {
     namespace fs = std::filesystem;
     std::vector<fs::path> candidates = {
-        "/run/fido-bt-scanner/pin",
+        "/run/fido-cable/pin",
         "/tmp/fido-bt-pin",
+        "/tmp/fido-cable-pin",
     };
     if (const char* pin_file = std::getenv("FIDO_PIN_FILE"); pin_file && pin_file[0] != '\0') {
         candidates.emplace_back(pin_file);
     }
     if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && xdg[0] != '\0') {
-        candidates.emplace_back(fs::path(xdg) / "fido-bt-scanner" / "pin");
+        candidates.emplace_back(fs::path(xdg) / "fido-cable" / "pin");
     }
     if (const char* home = std::getenv("HOME"); home && home[0] != '\0') {
-        candidates.emplace_back(fs::path(home) / ".config" / "fido-bt-scanner" / "pin");
+        candidates.emplace_back(fs::path(home) / ".config" / "fido-cable" / "pin");
     }
     for (const auto& path : candidates) {
         std::error_code ec;
@@ -81,20 +82,20 @@ std::string find_cable_auth_script() {
     if (env && env[0] != '\0' && fs::exists(env)) {
         return env;
     }
-    // User-writable override (no root required to update the helper).
-    if (const char* home = std::getenv("HOME"); home && home[0] != '\0') {
-        const fs::path local = fs::path(home) / ".local/share/fido-bt-scanner/cable-auth/main.py";
-        if (fs::exists(local)) {
-            return local.string();
-        }
-    }
+    // The packaged helper wins. A stale copy under ~/.local/share used to hide package updates.
     const char* candidates[] = {
-        "/usr/share/fido-bt-scanner/cable-auth/main.py",
-        "/usr/local/share/fido-bt-scanner/cable-auth/main.py",
+        "/usr/share/fido-cable/cable-auth/main.py",
+        "/usr/local/share/fido-cable/cable-auth/main.py",
     };
     for (const char* path : candidates) {
         if (fs::exists(path)) {
             return path;
+        }
+    }
+    if (const char* home = std::getenv("HOME"); home && home[0] != '\0') {
+        const fs::path local = fs::path(home) / ".local/share/fido-cable/cable-auth/main.py";
+        if (fs::exists(local)) {
+            return local.string();
         }
     }
     // Dev tree relative to cwd.
@@ -507,7 +508,11 @@ void CableSession::pump_helper_output() {
                     status.find("type PIN again") != std::string::npos;
                 if (wants_pin) {
                     set_awaiting_pin(true);
-                    status = "Type USB key PIN, Enter";
+                    // A rejected PIN already names the reason. Keep that text so
+                    // the PIN card can say "Wrong PIN" instead of a generic prompt.
+                    if (status.find("type PIN again") == std::string::npos) {
+                        status = "Type USB key PIN, Enter";
+                    }
                 } else if (status.find("PIN ready") != std::string::npos) {
                     set_awaiting_pin(false);
                     status = "PIN ready — hold near browser";
@@ -542,7 +547,7 @@ void CableSession::pump_helper_output() {
                 next = CableState::Proxying;
                 status = (line.find("makeCredential") != std::string::npos)
                              ? "Awaiting register on USB key"
-                             : "Awaiting PIN/touch on USB key";
+                             : "Awaiting touch on USB key";
             } else if (line.find("CTAP request:") != std::string::npos) {
                 next = CableState::Proxying;
                 status = "Proxying to USB key";
