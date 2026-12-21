@@ -9,8 +9,10 @@
     "description": "Acts as the authenticator-side hybrid (caBLE/PXP) bridge on Cardputer Zero: scan the browser QR with the camera, then proxy CTAP2 requests to a physical security key attached over USB hidraw.",
     "categories": ["Hardware & IoT", "Security"],
     "screenshots": [
-      "screenshot/app-simulator-dark-darwin.png",
-      "screenshot/app-simulator-light-darwin.png"
+      "screenshot/01-keys.png",
+      "screenshot/02-scan-qr.png",
+      "screenshot/03-hybrid-pin.png",
+      "screenshot/04-key-info.png"
     ],
     "icon": "assets/images/fido-cable.png",
     "license": "MIT",

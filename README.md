@@ -64,7 +64,7 @@ On Key Info, `S` starts set or change. If a PIN is already set, enter the curren
 │   ├── fonts/              # TTF fonts loaded through FreeType
 │   └── images/             # Image resources, including fido-cable.png, fido-cable_80.png, and fido-cable_100.png
 ├── config/                 # Theme defaults in fido-cable.conf
-├── screenshot/             # Old Template Hello World captures; they still show the template UI and are not store-ready
+├── screenshot/             # Store screenshots (320x170 device captures) plus leftover template images
 ├── src/
 │   ├── app/                # Application lifecycle, asset loading, screen management
 │   ├── config/             # LVGL config headers for desktop and device builds

@@ -11,7 +11,7 @@ Portal: <https://dev.cardputer.cc/#/upload>
 - Package: `fido-cable`
 - Version: `0.5.0`
 - Architecture: `arm64`
-- Maintainer: TODO
+- Maintainer: `tototo31 <3696325+tototo31@users.noreply.github.com>`
 - Replaces: `fido-scanner`
 - APPLaunch desktop path: `/usr/share/APPLaunch/applications/fido-cable.desktop`
 - Executable path: `/usr/bin/fido-cable`
@@ -37,14 +37,14 @@ Portal: <https://dev.cardputer.cc/#/upload>
 - 256 x 256 source icon: `assets/images/fido-cable.png`
 - Additional source icons: `assets/images/fido-cable_80.png`, `assets/images/fido-cable_100.png`
 - Icon packaged in `.deb`: `share/images/fido-cable.png`
-- Screenshot 1 (320 x 170): TODO
-- Screenshot 2 (320 x 170): TODO
-- Screenshot 3 (320 x 170): TODO
-- Screenshot 4 (320 x 170): TODO
-- Optional screenshot 5 (portal supports up to 6): TODO
-- Optional screenshot 6 (portal supports up to 6): TODO
+- Screenshot 1 (320 x 170): `screenshot/01-keys.png` — FIDO Keys, ACS AFD FIDO 072FB308, getInfo OK
+- Screenshot 2 (320 x 170): `screenshot/02-scan-qr.png` — Scan QR camera view
+- Screenshot 3 (320 x 170): `screenshot/03-hybrid-pin.png` — Hybrid Register, Enter key PIN
+- Screenshot 4 (320 x 170): `screenshot/04-key-info.png` — Key Info versions, S PIN
+- Optional screenshot 5 (portal supports up to 6): unused
+- Optional screenshot 6 (portal supports up to 6): unused
 
-`screenshot/` still holds the old Template Hello World captures. `app-builder.json` still points at `screenshot/app-simulator-*.png`, which are 1260 x 866 and are not store-ready 320 x 170 shots.
+`app-builder.json` lists the four device captures above. Older Template Hello World and simulator images remain in `screenshot/` and are not used by the store listing.
 
 ## Preflight
 
@@ -54,7 +54,7 @@ Portal: <https://dev.cardputer.cc/#/upload>
 - [x] APPLaunch `.desktop`, executable, and PNG icon exist inside the package.
 - [ ] Package name ownership and update version are valid.
 - [x] Listing copy and categories have been reviewed.
-- [ ] Four clean 320 x 170 baseline screenshots exist.
+- [x] Four clean 320 x 170 baseline screenshots exist.
 - [x] No credentials, tokens, or private server details are embedded.
 - [ ] The user explicitly approved external submission.
 
