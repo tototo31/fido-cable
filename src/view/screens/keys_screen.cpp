@@ -60,22 +60,26 @@ void KeysScreen::build_content(lv_obj_t* content) {
     auto* hint_font = assets().load_standard_font(10, app::StandardFontWeight::Regular);
     lv_obj_set_style_text_font(hint_, hint_font ? hint_font : &lv_font_montserrat_10, 0);
     lv_obj_align(hint_, LV_ALIGN_BOTTOM_MID, 0, -2);
-    reactive::bind_theme(hint_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
+    lv_label_set_text(hint_, "Fn+H  Help");
 
     reactive::observe_obj(content, view_model().show_pcsc_subject(), source_changed_cb, this);
     reactive::observe_obj(content, view_model().pcsc_available_subject(), source_changed_cb, this);
     reactive::observe_obj(content, view_model().card_row_subject(), source_changed_cb, this);
+    reactive::observe_obj(content, view_model().dark_mode_subject(), source_changed_cb, this);
+    reactive::observe_obj(content, view_model().accent_subject(), source_changed_cb, this);
     apply_source();
 }
 
 void KeysScreen::apply_source() {
-    const bool show_pcsc = view_model().showing_pcsc() && view_model().pcsc_available();
+    const auto colors = view::palette(view_model().is_dark_mode(), view_model().accent());
+    lv_obj_set_style_text_color(hint_, colors.text_disabled, 0);
+
+    const bool show_pcsc = view_model().showing_pcsc();
     if (show_pcsc) {
         lv_obj_add_flag(status_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(list_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(pcsc_status_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(pcsc_list_, LV_OBJ_FLAG_HIDDEN);
-        lv_label_set_text(hint_, "5=USB keys  6=scan  7=color  8=read");
         return;
     }
 
@@ -83,13 +87,6 @@ void KeysScreen::apply_source() {
     lv_obj_remove_flag(list_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(pcsc_status_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(pcsc_list_, LV_OBJ_FLAG_HIDDEN);
-    if (view_model().card_row_selected()) {
-        lv_label_set_text(hint_, "5=PC/SC  F/X=select  6=scan  7=color");
-    } else if (view_model().pcsc_available()) {
-        lv_label_set_text(hint_, "5=PC/SC  F/X=select  6=scan  7=color");
-    } else {
-        lv_label_set_text(hint_, "F/X=select  6=scan  7=color");
-    }
 }
 
 void KeysScreen::rebuild_list() {
@@ -120,10 +117,10 @@ void KeysScreen::rebuild_list() {
         const std::size_t end = text.find('\n', start);
         const std::size_t stop = end == std::string::npos ? text.size() : end;
         std::string line = text.substr(start, stop - start);
-        const bool placeholder = line == "(none)";
         if (!line.empty() && (line[0] == '>' || line[0] == ' ')) {
             line.erase(0, 1);
         }
+        const bool placeholder = line == "(none)";
 
         auto* row = lv_obj_create(list_);
         lv_obj_remove_style_all(row);
@@ -148,7 +145,7 @@ void KeysScreen::rebuild_list() {
             selected_row = row;
         } else {
             lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
-            lv_obj_set_style_text_color(label, colors.text, 0);
+            lv_obj_set_style_text_color(label, placeholder ? colors.text_disabled : colors.text, 0);
         }
 
         if (end == std::string::npos) {

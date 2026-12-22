@@ -66,8 +66,8 @@ using PcscInterrogateHandler = void (*)(const PcscInterrogation& result, void* u
 using PcscSnapshotHandler = void (*)(void* user);
 
 // Polls pcscd off the UI thread. snapshot() is a copy of the latest result.
-// Desktop builds, and device builds without libpcsclite, report Unsupported
-// and do not pretend a reader is attached.
+// Desktop builds report Unsupported and do not pretend a reader is attached.
+// Device builds require libpcsclite and pcscd.
 // The worker does not start until start(), so handlers can be registered first.
 class PcscMonitor {
 public:

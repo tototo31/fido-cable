@@ -8,6 +8,9 @@
 
 namespace fido {
 
+// Short reason for a CTAP status byte, including the code: "Wrong PIN (0x31)".
+std::string ctap_status_text(uint8_t code);
+
 class CtapHidDevice {
 public:
     CtapHidDevice() = default;

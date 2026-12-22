@@ -16,7 +16,7 @@
 #include <utility>
 
 #ifndef APP_NAME
-#define APP_NAME "fido-bt-scanner"
+#define APP_NAME "fido-cable"
 #endif
 
 #ifndef APP_CMAKE_ASSETS_ROOT

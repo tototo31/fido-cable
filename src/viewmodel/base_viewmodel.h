@@ -35,6 +35,8 @@ public:
     lv_subject_t* accent_subject();
     lv_subject_t* current_page_subject();
     lv_subject_t* status_subject();
+    lv_subject_t* prompt_subject();
+    lv_subject_t* prompt_tick_subject();
     lv_subject_t* device_list_subject();
     lv_subject_t* detail_subject();
     lv_subject_t* scan_status_subject();
@@ -74,6 +76,8 @@ public:
     void scroll_card(int direction);
     void scroll_detail(int direction);
     bool pcsc_available() const { return pcsc_available_; }
+    // True once PC/SC is part of this build, including when the daemon is down or no reader is attached.
+    bool pcsc_supported() const { return pcsc_supported_; }
     bool hidraw_present() const { return hidraw_present_; }
     bool pcsc_reader_present() const { return pcsc_reader_present_; }
     bool showing_pcsc() const { return show_pcsc_; }
@@ -83,6 +87,11 @@ public:
     void select_prev_device();
     void open_selected_device();
     void probe_selected_device();
+    void begin_key_pin();
+    // Returns true when the key was used for PIN entry or to cancel it.
+    bool handle_key_pin_key(uint32_t key);
+    bool key_pin_active() const;
+    lv_subject_t* key_pin_length_subject();
 
     void begin_scan();
     void on_qr_uri(const std::string& uri);
@@ -98,15 +107,22 @@ public:
     fido::CableSession& cable_session() { return *cable_; }
 
 private:
+    void prompt_user(const char* message);
     void publish_all();
     void publish_home_title();
     void publish_session_visuals();
     void publish_devices();
     void publish_detail();
+    void cancel_key_pin();
+    void submit_key_pin();
+    void note_client_pin(const fido::GetInfoResult& info);
+    void refresh_pin_retries(const fido::HidDeviceInfo& device);
     void publish_pcsc_if_changed();
     void publish_hidraw_presence();
     void publish_reader_presence(bool present);
+    void apply_visible_devices();
     void rebuild_listed_cards();
+    void publish_keys_list_status();
     int list_row_count() const;
     void clamp_list_row();
     bool list_row_selects_card() const;
@@ -133,11 +149,13 @@ private:
     std::atomic<bool> pcsc_snapshot_queued_{false};
     lv_timer_t* device_poll_timer_{nullptr};
     std::string devices_fingerprint_;
+    std::vector<fido::HidDeviceInfo> raw_devices_;
     platform::PcscMonitor pcsc_monitor_;
     std::string pcsc_fingerprint_;
     uint64_t last_pcsc_generation_{~uint64_t{0}};
     int daemon_down_streak_{0};
     bool pcsc_available_{false};
+    bool pcsc_supported_{false};
     bool hidraw_present_{false};
     bool pcsc_reader_present_{false};
     bool show_pcsc_{false};
@@ -148,12 +166,22 @@ private:
     int list_row_{0};
     bool card_row_selected_{false};
     int session_phase_{0};
+    enum class KeyPinStep { Idle, Current, Fresh, Confirm };
+    KeyPinStep key_pin_step_{KeyPinStep::Idle};
+    std::string key_pin_buf_;
+    std::string key_pin_current_;
+    std::string key_pin_fresh_;
+    bool pin_supported_{false};
+    bool pin_set_{false};
+    int pin_retries_{-1};
 
     reactive::StringSubject<32> title_subject_;
     reactive::BoolSubject dark_mode_subject_;
     reactive::IntSubject accent_subject_;
     reactive::IntSubject current_page_subject_;
     reactive::StringSubject<96> status_subject_;
+    reactive::StringSubject<48> prompt_subject_{""};
+    reactive::IntSubject prompt_tick_{0};
     reactive::StringSubject<512> device_list_subject_;
     reactive::StringSubject<1024> detail_subject_;
     reactive::StringSubject<96> scan_status_subject_;
@@ -161,6 +189,7 @@ private:
     reactive::IntSubject session_state_subject_;
     reactive::IntSubject session_phase_subject_;
     reactive::IntSubject session_pin_length_subject_;
+    reactive::IntSubject key_pin_length_subject_{-1};
     reactive::StringSubject<768> pcsc_status_subject_;
     reactive::StringSubject<1024> card_detail_subject_;
     reactive::IntSubject card_scroll_subject_{0};

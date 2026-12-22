@@ -9,10 +9,8 @@ include(GNUInstallDirs)
 set(APP_DISPLAY_NAME "Fido CaBLE" CACHE STRING "Human-readable application name used by launchers and package filename")
 set(APP_DEBIAN_REVISION "rev1" CACHE STRING "Debian package revision/vendor suffix")
 set(APP_DEBIAN_ARCHITECTURE "arm64" CACHE STRING "Debian package architecture")
-# Deliberately a placeholder: the store rejects packages whose Maintainer is
-# still a template/M5Stack identity, so set your own name and email here.
-set(APP_MAINTAINER "TODO Your Name <todo@example.invalid>" CACHE STRING "Debian package maintainer")
-set(APP_PACKAGE_DESCRIPTION "Hybrid passkey QR scanner with USB hidraw CTAP proxy" CACHE STRING "Debian package summary")
+set(APP_MAINTAINER "tototo31 <3696325+tototo31@users.noreply.github.com>" CACHE STRING "Debian package maintainer")
+set(APP_PACKAGE_DESCRIPTION "Hybrid passkey QR scanner with USB hidraw CTAP proxy and PC/SC readers" CACHE STRING "Debian package summary")
 # The store rejects a system unit that starts as root. APPLaunch launches this app.
 set(APP_INSTALL_SYSTEMD_SERVICE OFF CACHE BOOL "Install a systemd service file for embedded deployments")
 
@@ -35,7 +33,7 @@ install(TARGETS ${PROJECT_NAME}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/config/fido-bt-scanner.conf"
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/config/fido-cable.conf"
     DESTINATION "/etc"
 )
 
@@ -54,7 +52,7 @@ install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/assets/images/"
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/assets/images/"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/APPLaunch/share/images"
     FILES_MATCHING
-    PATTERN "fido-bt-scanner*.png"
+    PATTERN "fido-cable*.png"
 )
 
 install(FILES "${APP_GENERATED_DIR}/${PROJECT_NAME}.desktop"
@@ -81,6 +79,7 @@ install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tools/cable-auth/"
     FILES_MATCHING
     PATTERN "*.py"
     PATTERN "pyproject.toml"
+    PATTERN "__pycache__" EXCLUDE
 )
 
 set(CPACK_GENERATOR "DEB")
@@ -94,9 +93,7 @@ set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
 set(CPACK_PACKAGE_FILE_NAME "${APP_DISPLAY_NAME}_${PROJECT_VERSION}_${APP_DEBIAN_REVISION}_${APP_DEBIAN_ARCHITECTURE}")
 set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/LICENSE.txt")
 
-string(TOLOWER "${APP_DISPLAY_NAME}" APP_DEBIAN_PACKAGE_NAME)
-string(REGEX REPLACE "[^a-z0-9+.-]" "-" APP_DEBIAN_PACKAGE_NAME "${APP_DEBIAN_PACKAGE_NAME}")
-set(CPACK_DEBIAN_PACKAGE_NAME "${APP_DEBIAN_PACKAGE_NAME}")
+set(CPACK_DEBIAN_PACKAGE_NAME "fido-cable")
 # Display-name rename from "FIDO Scanner" (Debian package fido-scanner).
 set(CPACK_DEBIAN_PACKAGE_REPLACES "fido-scanner")
 set(CPACK_DEBIAN_PACKAGE_CONFLICTS "fido-scanner")
@@ -107,12 +104,12 @@ set(CPACK_DEBIAN_PACKAGE_ARCHITECTURE "${APP_DEBIAN_ARCHITECTURE}")
 set(CPACK_DEBIAN_PACKAGE_MAINTAINER "${APP_MAINTAINER}")
 set(CPACK_DEBIAN_PACKAGE_SECTION "utils")
 set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
-set(APP_DEBIAN_DEPENDS "libc6, libstdc++6, libgcc-s1, libfreetype6, libpng16-16, libjpeg62-turbo, zlib1g, libcamera0.8, libzbar0t64, python3, python3-cbor2, python3-cryptography, python3-dbus, python3-gi, python3-websockets, python3-fido2, bluez")
+set(APP_DEBIAN_DEPENDS "libc6, libstdc++6, libgcc-s1, libfreetype6, libpng16-16, libjpeg62-turbo, zlib1g, libcamera0.8, libzbar0t64, python3, python3-cbor2, python3-cryptography, python3-dbus, python3-gi, python3-websockets, python3-fido2, bluez, libpcsclite1, pcscd, libccid")
 if(FMT_INCLUDE_DIR AND FMT_LIBRARY)
     string(APPEND APP_DEBIAN_DEPENDS ", libfmt10")
 endif()
-if(APP_LINKED_PCSCLITE)
-    string(APPEND APP_DEBIAN_DEPENDS ", libpcsclite1")
+if(NOT USE_DESKTOP AND NOT APP_LINKED_PCSCLITE)
+    message(FATAL_ERROR "Device package requires libpcsclite; PC/SC is a hard dependency")
 endif()
 set(CPACK_DEBIAN_PACKAGE_DEPENDS "${APP_DEBIAN_DEPENDS}")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS OFF)

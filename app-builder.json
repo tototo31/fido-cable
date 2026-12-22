@@ -1,22 +1,24 @@
 {
   "app_name": "Fido CaBLE",
-  "package_name": "fido-bt-scanner",
+  "package_name": "fido-cable",
   "version": "0.5.0",
   "description": "Scan browser hybrid passkey QR codes and proxy CTAP2 to a USB FIDO key",
 
   "store": {
     "summary": "Hybrid passkey QR scanner with USB hidraw CTAP proxy",
     "description": "Acts as the authenticator-side hybrid (caBLE/PXP) bridge on Cardputer Zero: scan the browser QR with the camera, then proxy CTAP2 requests to a physical security key attached over USB hidraw.",
-    "categories": ["Tools", "Security"],
+    "categories": ["Hardware & IoT", "Security"],
     "screenshots": [
-      "screenshot/app-simulator-dark-darwin.png",
-      "screenshot/app-simulator-light-darwin.png"
+      "screenshot/01-keys.png",
+      "screenshot/02-scan-qr.png",
+      "screenshot/03-hybrid-pin.png",
+      "screenshot/04-key-info.png"
     ],
-    "icon": "assets/images/fido-bt-scanner.png",
+    "icon": "assets/images/fido-cable.png",
     "license": "MIT",
-    "source_repo": "https://github.com/tototo31/fido-bt-scanner",
+    "source_repo": "https://github.com/tototo31/fido-cable",
     "author": { "github": "tototo31", "display_name": "tototo31" },
-    "share_code": "",
+    "share_code": "FIDO",
     "permissions": {
       "camera": true,
       "microphone": false,

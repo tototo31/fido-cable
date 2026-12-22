@@ -10,16 +10,21 @@
 #include "theme.h"
 #include "ctap_hid.h"
 #include "hidraw_enumerator.h"
+#include "key_manage.h"
 #include "qr_parser.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <sstream>
+#include <strings.h>
 #include <vector>
 
 namespace viewmodel {
 namespace {
+
+void secure_clear_pin(std::string& value);
 
 int page_to_int(model::AppPage page) {
     return static_cast<int>(page);
@@ -111,6 +116,69 @@ std::string bridge_device_label(const std::vector<platform::PcscReader>& readers
     return "NFC bridge";
 }
 
+bool contains_ci(const std::string& text, const char* needle) {
+    const auto found = std::search(text.begin(), text.end(), needle, needle + std::strlen(needle),
+                                   [](char left, char right) {
+                                       return std::tolower(static_cast<unsigned char>(left)) ==
+                                              std::tolower(static_cast<unsigned char>(right));
+                                   });
+    return found != text.end();
+}
+
+// Yubico USB keys expose a FIDO hidraw interface and a CCID interface. pcsc-fido
+// turns that CCID slot into a virtual hidraw bridge, which would otherwise list
+// the same physical key twice.
+bool is_yubikey_hid(const fido::HidDeviceInfo& device) {
+    if (device.mock || device.virtual_bridge) {
+        return false;
+    }
+    if (device.vendor_id == 0x1050) {
+        return true;
+    }
+    return contains_ci(device.manufacturer, "yubico") || contains_ci(device.product, "yubikey") ||
+           contains_ci(device.product, "yubico");
+}
+
+bool is_yubikey_ccid_reader(const std::string& name) {
+    return contains_ci(name, "yubikey") || contains_ci(name, "yubico");
+}
+
+bool yubikey_hid_present(const std::vector<fido::HidDeviceInfo>& devices) {
+    for (const auto& device : devices) {
+        if (is_yubikey_hid(device)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool yubikey_ccid_shadows_bridge(const std::vector<fido::HidDeviceInfo>& devices,
+                                 const std::vector<platform::PcscReader>& readers) {
+    if (!yubikey_hid_present(devices)) {
+        return false;
+    }
+    if (const platform::PcscReader* chosen = presented_reader(readers)) {
+        return is_yubikey_ccid_reader(chosen->name);
+    }
+    for (const auto& reader : readers) {
+        if (is_yubikey_ccid_reader(reader.name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<fido::HidDeviceInfo> visible_hid_devices(std::vector<fido::HidDeviceInfo> devices,
+                                                     const std::vector<platform::PcscReader>& readers) {
+    if (!yubikey_ccid_shadows_bridge(devices, readers)) {
+        return devices;
+    }
+    devices.erase(std::remove_if(devices.begin(), devices.end(),
+                                 [](const fido::HidDeviceInfo& device) { return device.virtual_bridge; }),
+                  devices.end());
+    return devices;
+}
+
 std::string flatten_name(std::string name) {
     for (char& ch : name) {
         if (ch == '\n' || ch == '\r') {
@@ -153,7 +221,13 @@ const char* protocol_phrase(int protocol) {
 std::string format_card_detail(const platform::PcscInterrogation& result) {
     switch (result.status) {
     case platform::PcscInterrogation::Status::NoCard:
-        return result.detail == "card mute" ? "Card mute" : "No card";
+        if (result.detail == "card mute") {
+            return "Card mute";
+        }
+        if (result.detail == "no readers") {
+            return "No readers";
+        }
+        return "No card";
     case platform::PcscInterrogation::Status::Busy:
         return "Card busy";
     case platform::PcscInterrogation::Status::Unsupported:
@@ -379,6 +453,19 @@ lv_subject_t* BaseViewModel::status_subject() {
     return status_subject_.native();
 }
 
+lv_subject_t* BaseViewModel::prompt_subject() {
+    return prompt_subject_.native();
+}
+
+lv_subject_t* BaseViewModel::prompt_tick_subject() {
+    return prompt_tick_.native();
+}
+
+void BaseViewModel::prompt_user(const char* message) {
+    prompt_subject_.set(message ? message : "");
+    prompt_tick_.set(prompt_tick_.value() + 1);
+}
+
 lv_subject_t* BaseViewModel::device_list_subject() {
     return device_list_subject_.native();
 }
@@ -491,7 +578,7 @@ model::AppPage BaseViewModel::current_page() const {
 
 void BaseViewModel::show_keys_page() {
     model_.set_current_page(model::AppPage::Keys);
-    publish_all();
+    refresh_devices();
 }
 
 void BaseViewModel::show_key_detail_page() {
@@ -518,6 +605,9 @@ void BaseViewModel::show_card_page() {
 void BaseViewModel::go_back() {
     switch (model_.current_page()) {
     case model::AppPage::KeyDetail:
+        cancel_key_pin();
+        show_keys_page();
+        break;
     case model::AppPage::Scan:
     case model::AppPage::Session:
     case model::AppPage::Card:
@@ -534,19 +624,15 @@ void BaseViewModel::refresh_devices() {
 #else
     const bool include_mock = false;
 #endif
+    raw_devices_ = fido::enumerate_fido_hidraw_devices(include_mock);
+    devices_fingerprint_ = devices_fingerprint(raw_devices_);
+    apply_visible_devices();
     rebuild_listed_cards();
     const bool selecting_card = list_row_selects_card();
-    auto devices = fido::enumerate_fido_hidraw_devices(include_mock);
-    devices_fingerprint_ = devices_fingerprint(devices);
-    model_.set_devices(std::move(devices));
     if (!selecting_card && model_.selected_device_index() >= 0) {
         list_row_ = model_.selected_device_index();
     }
-    if (model_.devices().empty()) {
-        model_.set_status_line("No FIDO hidraw keys");
-    } else {
-        model_.set_status_line(std::to_string(model_.devices().size()) + " key(s)");
-    }
+    publish_keys_list_status();
     publish_devices();
     publish_all();
 }
@@ -584,8 +670,7 @@ void BaseViewModel::open_selected_device() {
         return;
     }
     if (!model_.has_selected_device()) {
-        model_.set_status_line("Select a key first");
-        publish_all();
+        prompt_user("Insert a USB key");
         return;
     }
     probe_selected_device();
@@ -593,9 +678,14 @@ void BaseViewModel::open_selected_device() {
 }
 
 void BaseViewModel::probe_selected_device() {
+    cancel_key_pin();
     const auto* device_info = model_.selected_device();
     if (!device_info) {
-        model_.set_status_line("No key selected");
+        pin_supported_ = false;
+        pin_set_ = false;
+        pin_retries_ = -1;
+        model_.set_get_info({});
+        model_.set_status_line("Insert a USB key");
         publish_detail();
         publish_all();
         return;
@@ -609,6 +699,9 @@ void BaseViewModel::probe_selected_device() {
     fido::CtapHidDevice device;
     std::string error;
     if (!device.open(*device_info, error)) {
+        pin_supported_ = false;
+        pin_set_ = false;
+        pin_retries_ = -1;
         model_.set_status_line(error);
         model_.set_get_info({});
         publish_detail();
@@ -618,6 +711,9 @@ void BaseViewModel::probe_selected_device() {
 
     fido::GetInfoResult info;
     if (!fido::authenticator_get_info(device, info, error)) {
+        pin_supported_ = false;
+        pin_set_ = false;
+        pin_retries_ = -1;
         model_.set_status_line(error);
         model_.set_get_info({});
         publish_detail();
@@ -625,10 +721,189 @@ void BaseViewModel::probe_selected_device() {
         return;
     }
 
+    note_client_pin(info);
     model_.set_get_info(std::move(info));
+    if (pin_set_) {
+        refresh_pin_retries(*device_info);
+    } else {
+        pin_retries_ = -1;
+    }
     model_.set_status_line("getInfo OK");
     publish_detail();
     publish_all();
+}
+
+void BaseViewModel::note_client_pin(const fido::GetInfoResult& info) {
+    pin_supported_ = false;
+    pin_set_ = false;
+    for (const auto& flag : info.option_flags) {
+        if (flag.rfind("clientPin=", 0) != 0) {
+            continue;
+        }
+        pin_supported_ = true;
+        pin_set_ = flag.size() > 10 && flag.back() == '1';
+        return;
+    }
+}
+
+void BaseViewModel::refresh_pin_retries(const fido::HidDeviceInfo& device) {
+    pin_retries_ = -1;
+    int retries = -1;
+    std::string error;
+    if (fido::key_pin_retries(device.path, retries, error) && retries >= 0) {
+        pin_retries_ = retries;
+    }
+}
+
+lv_subject_t* BaseViewModel::key_pin_length_subject() {
+    return key_pin_length_subject_.native();
+}
+
+bool BaseViewModel::key_pin_active() const {
+    return key_pin_step_ != KeyPinStep::Idle;
+}
+
+void BaseViewModel::cancel_key_pin() {
+    secure_clear_pin(key_pin_buf_);
+    secure_clear_pin(key_pin_current_);
+    secure_clear_pin(key_pin_fresh_);
+    key_pin_step_ = KeyPinStep::Idle;
+    key_pin_length_subject_.set(-1);
+}
+
+void BaseViewModel::begin_key_pin() {
+    if (key_pin_active()) {
+        return;
+    }
+    const auto* device = model_.selected_device();
+    if (!device || device->virtual_bridge || device->path.rfind("/dev/hidraw", 0) != 0) {
+        model_.set_status_line("USB key required");
+        publish_all();
+        return;
+    }
+    if (model_.get_info().summary.empty()) {
+        model_.set_status_line("Probe the key first");
+        publish_all();
+        return;
+    }
+    if (!pin_supported_) {
+        model_.set_status_line("This key has no PIN");
+        publish_all();
+        return;
+    }
+    secure_clear_pin(key_pin_buf_);
+    secure_clear_pin(key_pin_current_);
+    secure_clear_pin(key_pin_fresh_);
+    key_pin_step_ = pin_set_ ? KeyPinStep::Current : KeyPinStep::Fresh;
+    model_.set_status_line(pin_set_ ? "Current PIN" : "New PIN");
+    key_pin_length_subject_.set(0);
+    publish_all();
+}
+
+void BaseViewModel::submit_key_pin() {
+    if (key_pin_buf_.size() < 4 || key_pin_buf_.size() > 63) {
+        model_.set_status_line("Use 4 to 63 characters");
+        publish_all();
+        return;
+    }
+    if (key_pin_step_ == KeyPinStep::Current) {
+        key_pin_current_.swap(key_pin_buf_);
+        secure_clear_pin(key_pin_buf_);
+        key_pin_step_ = KeyPinStep::Fresh;
+        model_.set_status_line("New PIN");
+        key_pin_length_subject_.set(0);
+        publish_all();
+        return;
+    }
+    if (key_pin_step_ == KeyPinStep::Fresh) {
+        key_pin_fresh_.swap(key_pin_buf_);
+        secure_clear_pin(key_pin_buf_);
+        key_pin_step_ = KeyPinStep::Confirm;
+        model_.set_status_line("Repeat new PIN");
+        key_pin_length_subject_.set(0);
+        publish_all();
+        return;
+    }
+    if (key_pin_step_ != KeyPinStep::Confirm) {
+        return;
+    }
+    if (key_pin_buf_ != key_pin_fresh_) {
+        secure_clear_pin(key_pin_buf_);
+        secure_clear_pin(key_pin_fresh_);
+        key_pin_step_ = KeyPinStep::Fresh;
+        model_.set_status_line("PINs do not match");
+        key_pin_length_subject_.set(0);
+        publish_all();
+        return;
+    }
+
+    const auto* device = model_.selected_device();
+    if (!device) {
+        cancel_key_pin();
+        model_.set_status_line("No key selected");
+        publish_all();
+        return;
+    }
+    const bool changing = pin_set_;
+    model_.set_status_line("Touch the key");
+    status_subject_.set(model_.status_line().c_str());
+    lv_timer_handler();
+
+    std::string error;
+    const bool ok = changing ? fido::key_change_pin(device->path, key_pin_current_, key_pin_fresh_, error)
+                             : fido::key_set_pin(device->path, key_pin_fresh_, error);
+    const std::string saved_error = error;
+    cancel_key_pin();
+    if (!ok) {
+        if (changing) {
+            refresh_pin_retries(*device);
+            publish_detail();
+        }
+        model_.set_status_line(saved_error.empty() ? "PIN change failed" : saved_error);
+        publish_all();
+        return;
+    }
+    probe_selected_device();
+    model_.set_status_line(changing ? "PIN changed" : "PIN set");
+    publish_all();
+}
+
+bool BaseViewModel::handle_key_pin_key(uint32_t key) {
+    if (!key_pin_active()) {
+        return false;
+    }
+    if (key == LV_KEY_ENTER || key == '\r' || key == '\n') {
+        if (key_pin_buf_.empty()) {
+            return true;
+        }
+        submit_key_pin();
+        return true;
+    }
+    if (key == LV_KEY_ESC) {
+        if (!key_pin_buf_.empty()) {
+            secure_clear_pin(key_pin_buf_);
+            key_pin_length_subject_.set(0);
+            return true;
+        }
+        cancel_key_pin();
+        model_.set_status_line("getInfo OK");
+        publish_all();
+        return true;
+    }
+    if (key == LV_KEY_BACKSPACE || key == LV_KEY_DEL) {
+        if (!key_pin_buf_.empty()) {
+            explicit_bzero(&key_pin_buf_.back(), 1);
+            key_pin_buf_.pop_back();
+        }
+        key_pin_length_subject_.set(static_cast<int>(key_pin_buf_.size()));
+        return true;
+    }
+    if (key >= 0x20 && key <= 0x7e && key_pin_buf_.size() < 63) {
+        key_pin_buf_.push_back(static_cast<char>(key));
+        key_pin_length_subject_.set(static_cast<int>(key_pin_buf_.size()));
+        return true;
+    }
+    return key_pin_active();
 }
 
 void BaseViewModel::publish_home_title() {
@@ -640,7 +915,7 @@ void BaseViewModel::publish_home_title() {
 }
 
 void BaseViewModel::toggle_keys_source() {
-    if (!pcsc_available_) {
+    if (!pcsc_supported_) {
         return;
     }
     show_pcsc_ = !show_pcsc_;
@@ -652,7 +927,51 @@ void BaseViewModel::interrogate_card() {
     rebuild_listed_cards();
     const bool on_card = model_.current_page() == model::AppPage::Card;
     const bool from_list = model_.current_page() == model::AppPage::Keys && !show_pcsc_ && list_row_selects_card();
-    if (!pcsc_available_ || (!show_pcsc_ && !on_card && !from_list)) {
+    if (!show_pcsc_ && !on_card && !from_list) {
+        return;
+    }
+    if (!on_card) {
+        const char* prompt = nullptr;
+        if (!pcsc_supported_) {
+            prompt = "PC/SC unavailable";
+        } else if (!pcsc_available_ || bridge_readers_.empty()) {
+            prompt = "Insert a reader";
+        } else if (from_list) {
+            const platform::PcscReader* card = selected_listed_card();
+            const bool ready = card && (card->state == platform::PcscCardState::Present ||
+                                        card->state == platform::PcscCardState::Mute);
+            if (!ready) {
+                prompt = "Insert a card";
+            }
+        } else {
+            bool ready = false;
+            for (const auto& reader : bridge_readers_) {
+                if (reader.state == platform::PcscCardState::Present ||
+                    reader.state == platform::PcscCardState::Mute) {
+                    ready = true;
+                    break;
+                }
+            }
+            if (!ready) {
+                prompt = "Insert a card";
+            }
+        }
+        if (prompt) {
+            prompt_user(prompt);
+            return;
+        }
+    }
+    if (!pcsc_supported_) {
+        card_detail_subject_.set("PC/SC unavailable");
+        return;
+    }
+    if (!pcsc_available_) {
+        std::string line = pcsc_status_subject_.value() ? pcsc_status_subject_.value() : "";
+        const auto nl = line.find('\n');
+        if (nl != std::string::npos) {
+            line.resize(nl);
+        }
+        card_detail_subject_.set(line.empty() ? "Insert a reader" : line.c_str());
         return;
     }
     std::string reader;
@@ -846,14 +1165,13 @@ void BaseViewModel::publish_pcsc_if_changed() {
     pcsc_fingerprint_ = fingerprint;
     pcsc_status_subject_.set(format_pcsc_status(snap).c_str());
     const bool available = snap.availability == platform::PcscAvailability::Ready;
+    const bool supported = snap.availability != platform::PcscAvailability::Unsupported;
+    if (supported != pcsc_supported_) {
+        pcsc_supported_ = supported;
+        pcsc_available_subject_.set(supported);
+    }
     if (available != pcsc_available_) {
         pcsc_available_ = available;
-        pcsc_available_subject_.set(available);
-        if (!available && show_pcsc_) {
-            show_pcsc_ = false;
-            show_pcsc_subject_.set(false);
-            publish_home_title();
-        }
     }
     publish_reader_presence(available && !snap.readers.empty());
     if (available) {
@@ -861,17 +1179,27 @@ void BaseViewModel::publish_pcsc_if_changed() {
     } else {
         bridge_readers_.clear();
     }
+    apply_visible_devices();
     // The hidraw list shows a presented card even when pcsc-fido has not created a virtual key.
     publish_devices();
+    if (model_.current_page() == model::AppPage::Keys) {
+        publish_keys_list_status();
+        status_subject_.set(model_.status_line().c_str());
+    }
     if (model_.current_page() == model::AppPage::KeyDetail) {
         publish_detail();
     }
+}
+
+void BaseViewModel::apply_visible_devices() {
+    model_.set_devices(visible_hid_devices(raw_devices_, bridge_readers_));
 }
 
 void BaseViewModel::rebuild_listed_cards() {
     listed_cards_.clear();
     const platform::PcscReader* bridge_reader = nullptr;
     bool bridge_listed = false;
+    const bool hide_yubikey_ccid = yubikey_hid_present(raw_devices_.empty() ? model_.devices() : raw_devices_);
     for (const auto& device : model_.devices()) {
         if (device.virtual_bridge) {
             bridge_listed = true;
@@ -883,10 +1211,23 @@ void BaseViewModel::rebuild_listed_cards() {
         if (reader.state != platform::PcscCardState::Present && reader.state != platform::PcscCardState::Mute) {
             continue;
         }
+        if (hide_yubikey_ccid && is_yubikey_ccid_reader(reader.name)) {
+            continue;
+        }
         if (bridge_listed && bridge_reader && &reader == bridge_reader) {
             continue;
         }
         listed_cards_.push_back(reader);
+    }
+}
+
+void BaseViewModel::publish_keys_list_status() {
+    rebuild_listed_cards();
+    const int count = list_row_count();
+    if (count <= 0) {
+        model_.set_status_line("No FIDO hidraw keys");
+    } else {
+        model_.set_status_line(std::to_string(count) + " key(s)");
     }
 }
 
@@ -1092,6 +1433,21 @@ struct OptionLine {
     bool on{false};
 };
 
+struct PinNote {
+    bool known{false};
+    bool supported{false};
+    bool set{false};
+    int retries{-1};
+};
+
+void secure_clear_pin(std::string& value) {
+    if (!value.empty()) {
+        explicit_bzero(value.data(), value.size());
+        value.clear();
+        value.shrink_to_fit();
+    }
+}
+
 void append_block(std::ostringstream& oss, const std::string& block) {
     if (block.empty()) {
         return;
@@ -1115,10 +1471,13 @@ std::string lines_from(const std::vector<std::string>& items) {
 
 std::string format_key_detail(const fido::HidDeviceInfo* device,
                               const fido::GetInfoResult& info,
-                              const std::vector<platform::PcscReader>& readers) {
+                              const std::vector<platform::PcscReader>& readers,
+                              const PinNote& pin) {
     const bool probed = !info.summary.empty();
     std::ostringstream oss;
-    if (device) {
+    if (!device) {
+        append_block(oss, "Insert a USB key");
+    } else {
         std::ostringstream id;
         if (device->virtual_bridge) {
             id << bridge_device_label(readers);
@@ -1145,6 +1504,22 @@ std::string format_key_detail(const fido::HidDeviceInfo* device,
             }
         }
         append_block(oss, id.str());
+    }
+
+    if (pin.known) {
+        std::ostringstream body;
+        if (!pin.supported) {
+            body << "Not supported on this key";
+        } else if (!pin.set) {
+            body << "Not set\nS sets a PIN";
+        } else {
+            body << "Set";
+            if (pin.retries >= 0) {
+                body << "\n" << pin.retries << (pin.retries == 1 ? " try left" : " tries left");
+            }
+            body << "\nS changes the PIN";
+        }
+        append_block(oss, std::string("PIN\n") + body.str());
     }
 
     if (probed) {
@@ -1217,7 +1592,12 @@ std::string format_key_detail(const fido::HidDeviceInfo* device,
 
 void BaseViewModel::publish_detail() {
     const fido::HidDeviceInfo* device = model_.selected_device();
-    detail_subject_.set(format_key_detail(device, model_.get_info(), bridge_readers_).c_str());
+    PinNote pin;
+    pin.known = !model_.get_info().summary.empty();
+    pin.supported = pin_supported_;
+    pin.set = pin_set_;
+    pin.retries = pin_retries_;
+    detail_subject_.set(format_key_detail(device, model_.get_info(), bridge_readers_, pin).c_str());
 }
 
 void BaseViewModel::publish_session_visuals() {

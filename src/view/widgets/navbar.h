@@ -57,6 +57,7 @@ private:
     lv_observer_t* hidraw_observer_{nullptr};
     lv_observer_t* reader_observer_{nullptr};
     lv_observer_t* card_row_observer_{nullptr};
+    lv_observer_t* pin_observer_{nullptr};
 };
 
 } // namespace view::widgets

@@ -375,6 +375,11 @@ PcscInterrogation PcscMonitor::interrogate_present_card(const std::string& prefe
         out.detail = snap.detail.empty() ? "not ready" : snap.detail;
         return out;
     }
+    if (snap.readers.empty()) {
+        out.status = PcscInterrogation::Status::NoCard;
+        out.detail = "no readers";
+        return out;
+    }
 
     const PcscReader* chosen = nullptr;
     bool mute = false;

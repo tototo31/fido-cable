@@ -71,6 +71,10 @@ NavBar::~NavBar() {
         lv_observer_remove(card_row_observer_);
         card_row_observer_ = nullptr;
     }
+    if (pin_observer_) {
+        lv_observer_remove(pin_observer_);
+        pin_observer_ = nullptr;
+    }
 }
 
 void NavBar::build() {
@@ -99,6 +103,7 @@ void NavBar::build() {
     hidraw_observer_ = reactive::observe_obj(core_obj_, view_model_.hidraw_present_subject(), update_icons_cb, this);
     reader_observer_ = reactive::observe_obj(core_obj_, view_model_.pcsc_reader_present_subject(), update_icons_cb, this);
     card_row_observer_ = reactive::observe_obj(core_obj_, view_model_.card_row_subject(), update_icons_cb, this);
+    pin_observer_ = reactive::observe_obj(core_obj_, view_model_.key_pin_length_subject(), update_icons_cb, this);
     update_icon_buttons();
 }
 
@@ -172,15 +177,15 @@ void NavBar::update_icon_buttons() {
     const auto colors = view::palette(is_dark_mode, view_model_.accent());
     const char* theme_icon = is_dark_mode ? ICON_SUN : ICON_MOON;
 
-    const bool pcsc_available = view_model_.pcsc_available();
-    const bool read_card = pcsc_available && (view_model_.showing_pcsc() || view_model_.card_row_selected());
+    const bool pcsc_supported = view_model_.pcsc_supported();
+    const bool read_card = pcsc_supported && (view_model_.showing_pcsc() || view_model_.card_row_selected());
     const char* source_icon = view_model_.showing_pcsc() ? ICON_USB : ICON_CREDIT_CARD;
     const std::array<IconSpec, 5> home_icons = {{
         {ICON_SIGN_OUT, request_quit_cb},
-        {pcsc_available ? source_icon : "", pcsc_available ? toggle_keys_source_cb : nullptr},
+        {pcsc_supported ? source_icon : "", pcsc_supported ? toggle_keys_source_cb : nullptr},
         {ICON_CAMERA, begin_scan_cb},
         {theme_icon, toggle_theme_cb},
-        {read_card ? ICON_INFO : ICON_SQUARE_ARROW_RIGHT, read_card ? interrogate_card_cb : open_selected_cb},
+        {ICON_INFO, read_card ? interrogate_card_cb : open_selected_cb},
     }};
     const std::array<IconSpec, 5> sub_icons = {{
         {"", nullptr},
@@ -235,7 +240,7 @@ void NavBar::update_icon_buttons() {
             if (i == 1) {
                 const bool hardware_present = view_model_.showing_pcsc() ? view_model_.hidraw_present()
                                                                          : view_model_.pcsc_reader_present();
-                if (is_home && pcsc_available && hardware_present) {
+                if (is_home && view_model_.pcsc_available() && hardware_present) {
                     button->set_colors(lv_color_hex(view::color::light::kSuccess),
                                        lv_color_hex(view::color::dark::kSuccess));
                 } else {
@@ -258,11 +263,19 @@ void NavBar::update_shortcut_hints() {
     }};
     switch (view_model_.current_page()) {
     case model::AppPage::KeyDetail:
-        shortcuts = {{
-            {"ESC", "Back"},
-            {"F/X", "Scroll"},
-            {"Enter", "Probe"},
-        }};
+        if (view_model_.key_pin_active()) {
+            shortcuts = {{
+                {"ESC", "Cancel"},
+                {"", ""},
+                {"Enter", "Next"},
+            }};
+        } else {
+            shortcuts = {{
+                {"ESC", "Back"},
+                {"F/X", "Scroll"},
+                {"S", "PIN"},
+            }};
+        }
         break;
     case model::AppPage::Scan:
         shortcuts = {{

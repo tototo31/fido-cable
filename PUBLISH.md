@@ -7,17 +7,20 @@ Portal: <https://dev.cardputer.cc/#/upload>
 
 ## Package
 
-- Debian package path: TODO
-- Package: `fido-bt-scanner`
+- Debian package path: `dist/Fido CaBLE_0.5.0_rev1_arm64.deb`
+- Package: `fido-cable`
 - Version: `0.5.0`
 - Architecture: `arm64`
-- Maintainer: TODO
-- APPLaunch desktop path: `/usr/share/APPLaunch/applications/fido-bt-scanner.desktop`
-- Executable path: `/usr/bin/fido-bt-scanner`
+- Maintainer: `tototo31 <3696325+tototo31@users.noreply.github.com>`
+- Replaces: `fido-scanner`
+- APPLaunch desktop path: `/usr/share/APPLaunch/applications/fido-cable.desktop`
+- Executable path: `/usr/bin/fido-cable`
+- Config path: `/etc/fido-cable.conf`
+- Share directory: `/usr/share/fido-cable/`
 
 ## Source and Ownership
 
-- Public source repository: https://github.com/tototo31/fido-bt-scanner
+- Public source repository: https://github.com/tototo31/fido-cable
 - Expected GitHub uploader/owner: tototo31
 - Hide uploader email: `true`
 
@@ -26,28 +29,32 @@ Portal: <https://dev.cardputer.cc/#/upload>
 - Application name: `Fido CaBLE`
 - One-line summary (maximum 80 characters): `Hybrid passkey QR scanner with USB hidraw CTAP proxy`
 - Description: `Acts as the authenticator-side hybrid (caBLE/PXP) bridge on Cardputer Zero: scan the browser QR with the camera, then proxy CTAP2 requests to a physical security key attached over USB hidraw.`
-- Categories (maximum 6): `Tools`, `Security`
+- Categories (maximum 6): `Hardware & IoT`, `Security`
+- Share code: `FIDO`
 
 ## Assets
 
-- 256 x 256 source icon: `assets/images/fido-bt-scanner.png`
-- Icon packaged in `.deb`: `share/images/fido-bt-scanner.png`
-- Screenshot 1 (320 x 170): TODO
-- Screenshot 2 (320 x 170): TODO
-- Screenshot 3 (320 x 170): TODO
-- Screenshot 4 (320 x 170): TODO
-- Optional screenshot 5 (portal supports up to 6): TODO
-- Optional screenshot 6 (portal supports up to 6): TODO
+- 256 x 256 source icon: `assets/images/fido-cable.png`
+- Additional source icons: `assets/images/fido-cable_80.png`, `assets/images/fido-cable_100.png`
+- Icon packaged in `.deb`: `share/images/fido-cable.png`
+- Screenshot 1 (320 x 170): `screenshot/01-keys.png` — FIDO Keys, ACS AFD FIDO 072FB308, getInfo OK
+- Screenshot 2 (320 x 170): `screenshot/02-scan-qr.png` — Scan QR camera view
+- Screenshot 3 (320 x 170): `screenshot/03-hybrid-pin.png` — Hybrid Register, Enter key PIN
+- Screenshot 4 (320 x 170): `screenshot/04-key-info.png` — Key Info versions, S PIN
+- Optional screenshot 5 (portal supports up to 6): unused
+- Optional screenshot 6 (portal supports up to 6): unused
+
+`app-builder.json` lists the four device captures above. Older Template Hello World and simulator images remain in `screenshot/` and are not used by the store listing.
 
 ## Preflight
 
-- [ ] `.deb` exists and can be parsed.
-- [ ] Control fields contain Package, Version, Architecture, and Maintainer.
-- [ ] Architecture is appropriate for the package (`arm64` for native binaries).
-- [ ] APPLaunch `.desktop`, executable, and PNG icon exist inside the package.
+- [x] `.deb` exists and can be parsed.
+- [x] Control fields contain Package, Version, Architecture, and Maintainer.
+- [x] Architecture is appropriate for the package (`arm64` for native binaries).
+- [x] APPLaunch `.desktop`, executable, and PNG icon exist inside the package.
 - [ ] Package name ownership and update version are valid.
 - [x] Listing copy and categories have been reviewed.
-- [ ] Four clean 320 x 170 baseline screenshots exist.
+- [x] Four clean 320 x 170 baseline screenshots exist.
 - [x] No credentials, tokens, or private server details are embedded.
 - [ ] The user explicitly approved external submission.
 
