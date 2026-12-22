@@ -120,7 +120,9 @@ private:
     void publish_pcsc_if_changed();
     void publish_hidraw_presence();
     void publish_reader_presence(bool present);
+    void apply_visible_devices();
     void rebuild_listed_cards();
+    void publish_keys_list_status();
     int list_row_count() const;
     void clamp_list_row();
     bool list_row_selects_card() const;
@@ -147,6 +149,7 @@ private:
     std::atomic<bool> pcsc_snapshot_queued_{false};
     lv_timer_t* device_poll_timer_{nullptr};
     std::string devices_fingerprint_;
+    std::vector<fido::HidDeviceInfo> raw_devices_;
     platform::PcscMonitor pcsc_monitor_;
     std::string pcsc_fingerprint_;
     uint64_t last_pcsc_generation_{~uint64_t{0}};

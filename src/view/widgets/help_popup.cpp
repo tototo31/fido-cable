@@ -101,7 +101,7 @@ void HelpPopup::build() {
     }
 
     footer_ = lv_label_create(panel_);
-    lv_label_set_text(footer_, "HELP / ESC  Close   PRSC  Screenshot");
+    lv_label_set_text(footer_, "Fn+H or ESC closes    PrtSc saves");
     lv_label_set_long_mode(footer_, LV_LABEL_LONG_CLIP);
     auto* footer_font = assets_.load_standard_font(10);
     lv_obj_set_style_text_font(footer_, footer_font ? footer_font : &lv_font_montserrat_10, 0);
@@ -162,9 +162,9 @@ void HelpPopup::update_rows(model::AppPage page) {
 
     if (page == model::AppPage::Card) {
         const HelpRow rows[] = {
-            {"ESC", "Back"},
-            {"F/X", "Scroll"},
-            {"ENTER / R", "Read again"},
+            {"F / X", "Scroll details"},
+            {"Enter / R", "Read the card again"},
+            {"ESC", "Back to keys"},
         };
         fill("CARD", rows, std::size(rows));
         return;
@@ -172,25 +172,26 @@ void HelpPopup::update_rows(model::AppPage page) {
     if (page == model::AppPage::KeyDetail) {
         if (view_model_.key_pin_active()) {
             const HelpRow rows[] = {
-                {"ESC", "Cancel PIN"},
-                {"ENTER", "Next"},
-                {"BKSP", "Delete"},
+                {"Enter", "Continue"},
+                {"Bksp", "Delete a character"},
+                {"ESC", "Clear, then cancel"},
             };
             fill("PIN", rows, std::size(rows));
             return;
         }
         const HelpRow rows[] = {
-            {"ESC", "Back"},
-            {"F/X", "Scroll"},
+            {"F / X", "Scroll details"},
             {"S", "Set or change PIN"},
-            {"ENTER", "Probe again"},
+            {"Enter / R", "Probe the key again"},
+            {"ESC", "Back to keys"},
         };
         fill("INFO", rows, std::size(rows));
         return;
     }
     if (page == model::AppPage::Scan) {
         const HelpRow rows[] = {
-            {"ESC", "Cancel scan"},
+            {"Camera", "Point at the browser QR"},
+            {"ESC", "Cancel and go back"},
         };
         fill("SCAN", rows, std::size(rows));
         return;
@@ -198,66 +199,67 @@ void HelpPopup::update_rows(model::AppPage page) {
     if (page == model::AppPage::Session) {
         if (view_model_.cable_session().awaiting_pin()) {
             const HelpRow rows[] = {
-                {"ESC", "Clear PIN"},
-                {"ENTER", "Submit PIN"},
-                {"BKSP", "Delete digit"},
+                {"Enter", "Submit the PIN"},
+                {"Bksp", "Delete a character"},
+                {"ESC", "Clear, then leave"},
             };
             fill("PIN", rows, std::size(rows));
             return;
         }
         const HelpRow rows[] = {
-            {"ESC", "Back"},
-            {"ENTER", "Proxy getInfo"},
-            {"R", "Restart"},
+            {"Enter", "Send getInfo"},
+            {"R", "Restart the session"},
+            {"ESC", "Back to keys"},
+            {"PIN", "Asked only if required"},
         };
-        fill("SESSION", rows, std::size(rows));
+        fill("HYBRID", rows, std::size(rows));
         return;
     }
 
     if (view_model_.showing_pcsc()) {
         const HelpRow rows[] = {
-            {"4 / ESC", "Hold to exit"},
-            {"6 / ENTER", "Scan QR"},
-            {"5", "USB keys"},
-            {"8", "Read card"},
-            {"7", "Color, hold mode"},
-            {"R", "Refresh"},
+            {"5", "Back to USB keys"},
+            {"8", "Read the card"},
+            {"R", "Refresh readers"},
+            {"6 / Enter", "Scan a browser QR"},
+            {"7", "Color, hold for theme"},
+            {"4", "Hold to quit"},
         };
         fill("READERS", rows, std::size(rows));
         return;
     }
     if (view_model_.card_row_selected()) {
         const HelpRow rows[] = {
-            {"4 / ESC", "Hold to exit"},
-            {"F/X", "Select"},
-            {"6 / ENTER", "Scan QR"},
-            {"8", "Read card"},
-            {"7", "Color, hold mode"},
+            {"F / X", "Previous or next row"},
+            {"8", "Read this card"},
+            {"6 / Enter", "Scan a browser QR"},
+            {"7", "Color, hold for theme"},
             {view_model_.pcsc_supported() ? "5" : "R",
-             view_model_.pcsc_supported() ? "Readers" : "Refresh"},
+             view_model_.pcsc_supported() ? "Show PC/SC readers" : "Refresh the list"},
+            {"4", "Hold to quit"},
         };
         fill("KEYS", rows, std::size(rows));
         return;
     }
     if (view_model_.pcsc_supported()) {
         const HelpRow rows[] = {
-            {"4 / ESC", "Hold to exit"},
-            {"F/X", "Select key or card"},
-            {"6 / ENTER", "Scan QR"},
-            {"8", "Key info"},
-            {"7", "Color, hold mode"},
-            {"5", "Readers"},
+            {"F / X", "Previous or next row"},
+            {"6 / Enter", "Scan a browser QR"},
+            {"8", "Open key info"},
+            {"5", "Show PC/SC readers"},
+            {"7", "Color, hold for theme"},
+            {"4", "Hold to quit"},
         };
         fill("KEYS", rows, std::size(rows));
         return;
     }
     const HelpRow rows[] = {
-        {"4 / ESC", "Hold to exit"},
-        {"F/X", "Select key"},
-        {"6 / ENTER", "Scan QR"},
-        {"8", "Key info"},
-        {"7", "Color, hold mode"},
-        {"R", "Refresh"},
+        {"F / X", "Previous or next key"},
+        {"6 / Enter", "Scan a browser QR"},
+        {"8", "Open key info"},
+        {"7", "Color, hold for theme"},
+        {"R", "Refresh the list"},
+        {"4", "Hold to quit"},
     };
     fill("KEYS", rows, std::size(rows));
 }
