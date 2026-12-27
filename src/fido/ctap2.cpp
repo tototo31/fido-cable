@@ -43,13 +43,17 @@ bool proxy_ctap2_cbor(CtapHidDevice& device,
     return device.exchange(kCtapHidCmdCbor, request, response, error);
 }
 
-bool authenticator_get_info(CtapHidDevice& device, GetInfoResult& out, std::string& error) {
+bool proxy_ctap2_cbor(CtapPcscDevice& device,
+                      const std::vector<uint8_t>& request,
+                      std::vector<uint8_t>& response,
+                      std::string& error) {
+    return device.cbor(request, response, error);
+}
+
+namespace {
+
+bool parse_get_info_response(const std::vector<uint8_t>& response, GetInfoResult& out, std::string& error) {
     out = {};
-    std::vector<uint8_t> request{kCtapGetInfo};
-    std::vector<uint8_t> response;
-    if (!proxy_ctap2_cbor(device, request, response, error)) {
-        return false;
-    }
     if (response.empty()) {
         error = "empty getInfo response";
         return false;
@@ -120,6 +124,28 @@ bool authenticator_get_info(CtapHidDevice& device, GetInfoResult& out, std::stri
     }
     out.summary = summary.str();
     return true;
+}
+
+} // namespace
+
+bool authenticator_get_info(CtapHidDevice& device, GetInfoResult& out, std::string& error) {
+    out = {};
+    std::vector<uint8_t> request{kCtapGetInfo};
+    std::vector<uint8_t> response;
+    if (!proxy_ctap2_cbor(device, request, response, error)) {
+        return false;
+    }
+    return parse_get_info_response(response, out, error);
+}
+
+bool authenticator_get_info(CtapPcscDevice& device, GetInfoResult& out, std::string& error) {
+    out = {};
+    std::vector<uint8_t> request{kCtapGetInfo};
+    std::vector<uint8_t> response;
+    if (!proxy_ctap2_cbor(device, request, response, error)) {
+        return false;
+    }
+    return parse_get_info_response(response, out, error);
 }
 
 } // namespace fido

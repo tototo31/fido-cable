@@ -1,6 +1,6 @@
 # Fido CaBLE
 
-Fido CaBLE turns a Cardputer Zero into the authenticator side of a hybrid passkey login. Plug in a USB FIDO key, scan the browser `FIDO:/` QR code, and the app proxies CTAP2 to that key. PC/SC smart-card readers are part of the same Keys screen.
+Fido CaBLE turns a Cardputer Zero into the authenticator side of a hybrid passkey login. Plug in a USB FIDO key or present an NFC FIDO card, scan the browser `FIDO:/` QR code, and the app proxies CTAP2 to that key. PC/SC smart-card readers are part of the same Keys screen.
 
 Source: [https://github.com/tototo31/fido-cable](https://github.com/tototo31/fido-cable)
 
@@ -9,23 +9,23 @@ Source: [https://github.com/tototo31/fido-cable](https://github.com/tototo31/fid
 1. Lists FIDO USB keys from `/dev/hidraw*` (usage page `0xF1D0`) and can run CTAPHID `getInfo`.
 2. Scans a browser hybrid QR code with the Cardputer camera.
 3. Starts a caBLE/PXP session and proxies CTAP2 CBOR to the selected key.
-4. Lists PC/SC readers and cards through `pcscd`. A present or mute card also appears as a row on the Keys list.
-5. Uses the `pcsc-fido` bridge so an NFC FIDO card on a CCID reader can appear as a virtual hidraw key.
+4. Lists PC/SC readers and cards through `pcscd`. Key `5` opens the reader list. A present or mute card also appears as a row on the Keys list.
+5. Speaks CTAP over PC/SC to a present card that answers the FIDO applet. That card is a key on the Keys list.
 
-The live caBLE path is the packaged Python helper at `/usr/share/fido-cable/cable-auth/main.py`. It handles BLE advertisement, the tunnel, and USB CTAP. A PIN is requested only when the CTAP request asks for user verification.
+The live caBLE path is the packaged Python helper at `/usr/share/fido-cable/cable-auth/main.py`. It handles BLE advertisement, the tunnel, USB CTAP, and CTAP over PC/SC. A PIN is requested only when the CTAP request asks for user verification.
 
 ## Requirements
 
 Device package `fido-cable` depends on:
 
-- USB host and a FIDO hidraw key
+- USB host and a FIDO hidraw key, or a PC/SC reader with an NFC FIDO card
 - Camera, `libcamera0.8`, and `libzbar0t64`
 - Bluetooth (`bluez`) and the Python caBLE helper dependencies
 - PC/SC: `libpcsclite1`, `pcscd`, and `libccid`
 
 PC/SC is required. Installing the package pulls in `pcscd` and `libccid`. Key `5` opens the reader list. If the daemon is stopped, that list reports `PC/SC daemon down`.
 
-NFC FIDO cards use a separately installed `pcsc-fido` bridge. That bridge is Copyright (C) 2026 Nero Duality, LLC, Apache-2.0, from [https://github.com/neroduality/pcsc-fido](https://github.com/neroduality/pcsc-fido).
+A present PC/SC card that answers the FIDO applet is a key on the Keys list. Key `8` opens Key Info and `getInfo`. PIN set and change work. A hybrid session can use that card if it stays in the reader field. A present non-FIDO card still opens the Card screen with ATR and protocol.
 
 Enable USB host (`extport_usb`) before plugging in a security key. `/dev/hidraw*` may need udev rules or membership in a group that can open hidraw.
 
@@ -46,14 +46,14 @@ On the Keys page, the bottom bar maps keys `4` through `8` from left to right. T
 
 Screens:
 
-- **Keys**: USB hidraw FIDO keys, plus a present or mute PC/SC card as an extra row.
+- **Keys**: USB hidraw FIDO keys, a present PC/SC card that answers the FIDO applet, and a present or mute non-FIDO card as an extra row.
 - **Readers**: CCID reader list. Key `5` returns to the USB keys. Key `8` reads a card.
-- **Card**: ATR and T=0 or T=1 protocol for the selected card.
-- **Key Info**: CTAPHID `getInfo` for the selected key. `S` starts set or change PIN.
+- **Card**: ATR and T=0 or T=1 protocol for the selected non-FIDO card.
+- **Key Info**: `getInfo` for the selected USB key or FIDO card. `S` starts set or change PIN.
 - **Scan QR**: camera preview and `FIDO:/` decode.
-- **Hybrid**: caBLE session status. `Enter` proxies `getInfo`. The session asks for the USB key PIN only when the request requires it.
+- **Hybrid**: caBLE session status. `Enter` proxies `getInfo`. The session asks for the key PIN only when the request requires it. An NFC FIDO card must stay in the reader field.
 
-A YubiKey is listed once from its USB hidraw interface. Its CCID reader and the pcsc-fido bridge for that same key stay off the Keys list while the hidraw interface is present. A separate NFC reader still appears.
+A YubiKey is listed once from its USB hidraw interface. Its CCID reader stays off the Keys list while the hidraw interface is present. A separate NFC reader still appears.
 
 ### Key Info PIN
 
@@ -140,5 +140,3 @@ accent=0
 ## License
 
 Fido CaBLE is MIT. See `LICENSE`. Third-party asset notes are in `assets/fonts/LICENSE.txt`.
-
-NFC FIDO cards use the separately installed `pcsc-fido` bridge, Apache-2.0, Copyright (C) 2026 Nero Duality, LLC.

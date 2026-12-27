@@ -1,6 +1,7 @@
 #include "cable_session.h"
 
 #include "ctap2.h"
+#include "ctap_pcsc.h"
 
 #include <algorithm>
 #include <cctype>
@@ -428,8 +429,15 @@ bool CableSession::spawn_live_helper(const QrPayload& qr, const HidDeviceInfo& k
         argv.push_back(const_cast<char*>(qr.raw_uri.c_str()));
         argv.push_back(nullptr);
 
-        // Prefer the selected hidraw when fido2 enumerates multiple.
-        if (!key.path.empty() && key.path.rfind("/dev/", 0) == 0) {
+        // Prefer the selected hidraw, or the selected PC/SC reader for an NFC card.
+        unsetenv("FIDO_USB_PATH");
+        unsetenv("FIDO_PCSC_READER");
+        if (is_pcsc_path(key.path)) {
+            const std::string reader = pcsc_reader_from_path(key.path);
+            if (!reader.empty()) {
+                setenv("FIDO_PCSC_READER", reader.c_str(), 1);
+            }
+        } else if (!key.path.empty() && key.path.rfind("/dev/", 0) == 0) {
             setenv("FIDO_USB_PATH", key.path.c_str(), 1);
         }
         // PIN is delivered only over this private pipe (never env/files).

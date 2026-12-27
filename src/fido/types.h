@@ -30,8 +30,6 @@ struct HidDeviceInfo {
     std::string product;
     std::string serial;
     bool mock{false};
-    // pcsc-fido's UHID device. The keys list shows the PC/SC reader and card instead of its HID name.
-    bool virtual_bridge{false};
 };
 
 struct GetInfoResult {

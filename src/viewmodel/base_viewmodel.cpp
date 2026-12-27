@@ -9,6 +9,7 @@
 #include "ctap2.h"
 #include "theme.h"
 #include "ctap_hid.h"
+#include "ctap_pcsc.h"
 #include "hidraw_enumerator.h"
 #include "key_manage.h"
 #include "qr_parser.h"
@@ -109,13 +110,6 @@ std::string reader_card_label(const platform::PcscReader& reader) {
     return short_reader_name(reader.name) + "  " + card_name_from_atr(reader.atr);
 }
 
-std::string bridge_device_label(const std::vector<platform::PcscReader>& readers) {
-    if (const platform::PcscReader* chosen = presented_reader(readers)) {
-        return reader_card_label(*chosen);
-    }
-    return "NFC bridge";
-}
-
 bool contains_ci(const std::string& text, const char* needle) {
     const auto found = std::search(text.begin(), text.end(), needle, needle + std::strlen(needle),
                                    [](char left, char right) {
@@ -125,11 +119,10 @@ bool contains_ci(const std::string& text, const char* needle) {
     return found != text.end();
 }
 
-// Yubico USB keys expose a FIDO hidraw interface and a CCID interface. pcsc-fido
-// turns that CCID slot into a virtual hidraw bridge, which would otherwise list
-// the same physical key twice.
+// Yubico USB keys expose a FIDO hidraw interface and a CCID interface.
+// Listing both would show the same physical key twice.
 bool is_yubikey_hid(const fido::HidDeviceInfo& device) {
-    if (device.mock || device.virtual_bridge) {
+    if (device.mock || fido::is_pcsc_path(device.path)) {
         return false;
     }
     if (device.vendor_id == 0x1050) {
@@ -152,31 +145,23 @@ bool yubikey_hid_present(const std::vector<fido::HidDeviceInfo>& devices) {
     return false;
 }
 
-bool yubikey_ccid_shadows_bridge(const std::vector<fido::HidDeviceInfo>& devices,
-                                 const std::vector<platform::PcscReader>& readers) {
-    if (!yubikey_hid_present(devices)) {
-        return false;
+std::string atr_fingerprint(const std::vector<uint8_t>& atr) {
+    std::string out;
+    out.reserve(atr.size() * 2);
+    for (uint8_t byte : atr) {
+        char buf[3];
+        std::snprintf(buf, sizeof(buf), "%02x", byte);
+        out += buf;
     }
-    if (const platform::PcscReader* chosen = presented_reader(readers)) {
-        return is_yubikey_ccid_reader(chosen->name);
-    }
-    for (const auto& reader : readers) {
-        if (is_yubikey_ccid_reader(reader.name)) {
-            return true;
-        }
-    }
-    return false;
+    return out;
 }
 
-std::vector<fido::HidDeviceInfo> visible_hid_devices(std::vector<fido::HidDeviceInfo> devices,
-                                                     const std::vector<platform::PcscReader>& readers) {
-    if (!yubikey_ccid_shadows_bridge(devices, readers)) {
-        return devices;
-    }
-    devices.erase(std::remove_if(devices.begin(), devices.end(),
-                                 [](const fido::HidDeviceInfo& device) { return device.virtual_bridge; }),
-                  devices.end());
-    return devices;
+fido::HidDeviceInfo fido_card_device(const platform::PcscReader& reader) {
+    fido::HidDeviceInfo info;
+    info.path = fido::pcsc_path_for_reader(reader.name);
+    info.manufacturer = "PC/SC";
+    info.product = reader_card_label(reader);
+    return info;
 }
 
 std::string flatten_name(std::string name) {
@@ -666,6 +651,13 @@ void BaseViewModel::open_selected_device() {
     rebuild_listed_cards();
     clamp_list_row();
     if (list_row_selects_card()) {
+        const platform::PcscReader* card = selected_listed_card();
+        if (card && card->state == platform::PcscCardState::Present && card_is_fido(*card)) {
+            sync_selected_authenticator();
+            probe_selected_device();
+            show_key_detail_page();
+            return;
+        }
         interrogate_card();
         return;
     }
@@ -696,29 +688,33 @@ void BaseViewModel::probe_selected_device() {
     // Flush LVGL so "Probing..." is visible before the blocking hidraw I/O.
     lv_timer_handler();
 
-    fido::CtapHidDevice device;
     std::string error;
-    if (!device.open(*device_info, error)) {
-        pin_supported_ = false;
-        pin_set_ = false;
-        pin_retries_ = -1;
-        model_.set_status_line(error);
-        model_.set_get_info({});
-        publish_detail();
-        publish_all();
-        return;
-    }
-
     fido::GetInfoResult info;
-    if (!fido::authenticator_get_info(device, info, error)) {
-        pin_supported_ = false;
-        pin_set_ = false;
-        pin_retries_ = -1;
-        model_.set_status_line(error);
-        model_.set_get_info({});
-        publish_detail();
-        publish_all();
-        return;
+    if (fido::is_pcsc_path(device_info->path)) {
+        fido::CtapPcscDevice device;
+        if (!device.open(fido::pcsc_reader_from_path(device_info->path), error) ||
+            !fido::authenticator_get_info(device, info, error)) {
+            pin_supported_ = false;
+            pin_set_ = false;
+            pin_retries_ = -1;
+            model_.set_status_line(error);
+            model_.set_get_info({});
+            publish_detail();
+            publish_all();
+            return;
+        }
+    } else {
+        fido::CtapHidDevice device;
+        if (!device.open(*device_info, error) || !fido::authenticator_get_info(device, info, error)) {
+            pin_supported_ = false;
+            pin_set_ = false;
+            pin_retries_ = -1;
+            model_.set_status_line(error);
+            model_.set_get_info({});
+            publish_detail();
+            publish_all();
+            return;
+        }
     }
 
     note_client_pin(info);
@@ -776,7 +772,7 @@ void BaseViewModel::begin_key_pin() {
         return;
     }
     const auto* device = model_.selected_device();
-    if (!device || device->virtual_bridge || device->path.rfind("/dev/hidraw", 0) != 0) {
+    if (!device || (device->path.rfind("/dev/hidraw", 0) != 0 && !fido::is_pcsc_path(device->path))) {
         model_.set_status_line("USB key required");
         publish_all();
         return;
@@ -1078,6 +1074,7 @@ void BaseViewModel::start_hybrid_session() {
         return;
     }
     rebuild_listed_cards();
+    sync_selected_authenticator();
     if (list_row_selects_card() || !model_.has_selected_device()) {
         model_.set_cable_status("Select a USB key first");
         show_keys_page();
@@ -1180,7 +1177,7 @@ void BaseViewModel::publish_pcsc_if_changed() {
         bridge_readers_.clear();
     }
     apply_visible_devices();
-    // The hidraw list shows a presented card even when pcsc-fido has not created a virtual key.
+    // A present FIDO card is listed as a key. Other present cards stay card rows.
     publish_devices();
     if (model_.current_page() == model::AppPage::Keys) {
         publish_keys_list_status();
@@ -1192,21 +1189,33 @@ void BaseViewModel::publish_pcsc_if_changed() {
 }
 
 void BaseViewModel::apply_visible_devices() {
-    model_.set_devices(visible_hid_devices(raw_devices_, bridge_readers_));
+    model_.set_devices(raw_devices_);
+}
+
+bool BaseViewModel::card_is_fido(const platform::PcscReader& reader) {
+    if (reader.state != platform::PcscCardState::Present) {
+        return false;
+    }
+    const std::string key = reader.name + ":" + atr_fingerprint(reader.atr);
+    const auto cached = fido_card_cache_.find(key);
+    if (cached != fido_card_cache_.end()) {
+        return cached->second;
+    }
+    // A live hybrid session already holds the reader. Reuse the last SELECT
+    // result instead of connecting again while the helper owns the card.
+    if (cable_ && cable_->running()) {
+        return false;
+    }
+    std::string error;
+    const bool is_fido = fido::pcsc_card_is_fido(reader.name, error);
+    fido_card_cache_[key] = is_fido;
+    return is_fido;
 }
 
 void BaseViewModel::rebuild_listed_cards() {
     listed_cards_.clear();
-    const platform::PcscReader* bridge_reader = nullptr;
-    bool bridge_listed = false;
-    const bool hide_yubikey_ccid = yubikey_hid_present(raw_devices_.empty() ? model_.devices() : raw_devices_);
-    for (const auto& device : model_.devices()) {
-        if (device.virtual_bridge) {
-            bridge_listed = true;
-            bridge_reader = presented_reader(bridge_readers_);
-            break;
-        }
-    }
+    std::vector<fido::HidDeviceInfo> devices = raw_devices_;
+    const bool hide_yubikey_ccid = yubikey_hid_present(raw_devices_);
     for (const auto& reader : bridge_readers_) {
         if (reader.state != platform::PcscCardState::Present && reader.state != platform::PcscCardState::Mute) {
             continue;
@@ -1214,10 +1223,20 @@ void BaseViewModel::rebuild_listed_cards() {
         if (hide_yubikey_ccid && is_yubikey_ccid_reader(reader.name)) {
             continue;
         }
-        if (bridge_listed && bridge_reader && &reader == bridge_reader) {
+        if (card_is_fido(reader)) {
+            devices.push_back(fido_card_device(reader));
             continue;
         }
         listed_cards_.push_back(reader);
+    }
+    model_.set_devices(std::move(devices));
+}
+
+void BaseViewModel::sync_selected_authenticator() {
+    rebuild_listed_cards();
+    clamp_list_row();
+    if (list_row_ >= 0 && list_row_ < static_cast<int>(model_.devices().size())) {
+        model_.set_selected_device_index(list_row_);
     }
 }
 
@@ -1273,8 +1292,8 @@ void BaseViewModel::publish_devices() {
         const auto& device = devices[i];
         const bool selected = static_cast<int>(i) == list_row_;
         oss << (selected ? ">" : " ");
-        if (device.virtual_bridge) {
-            oss << bridge_device_label(bridge_readers_);
+        if (fido::is_pcsc_path(device.path)) {
+            oss << device.product;
             continue;
         }
         if (!device.manufacturer.empty() &&
@@ -1479,11 +1498,9 @@ std::string format_key_detail(const fido::HidDeviceInfo* device,
         append_block(oss, "Insert a USB key");
     } else {
         std::ostringstream id;
-        if (device->virtual_bridge) {
-            id << bridge_device_label(readers);
-            if (!device->path.empty()) {
-                id << '\n' << flatten_name(device->path);
-            }
+        if (fido::is_pcsc_path(device->path)) {
+            id << flatten_name(device->product.empty() ? "FIDO card" : device->product);
+            id << '\n' << flatten_name(fido::pcsc_reader_from_path(device->path));
         } else {
             id << flatten_name(device->product.empty() ? "USB key" : device->product);
             std::string meta = flatten_name(device->manufacturer);
@@ -1570,7 +1587,9 @@ std::string format_key_detail(const fido::HidDeviceInfo* device,
             }
             append_block(oss, std::string("Extensions\n") + lines_from(extensions));
         }
-        if (device && !device->virtual_bridge) {
+        if (device && fido::is_pcsc_path(device->path)) {
+            append_block(oss, std::string("PC/SC\n") + flatten_name(fido::pcsc_reader_from_path(device->path)));
+        } else if (device) {
             std::ostringstream usb;
             usb << flatten_name(device->path);
             if (!device->serial.empty()) {

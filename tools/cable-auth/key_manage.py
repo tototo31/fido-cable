@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-shot CTAP PIN management for a selected hidraw key.
+"""One-shot CTAP PIN management for a selected hidraw key or PC/SC reader.
 
 PIN bytes arrive on stdin, never on the command line:
   retries
@@ -79,18 +79,24 @@ def main() -> None:
         print("ERR command")
         sys.exit(2)
     action = sys.argv[1]
+    reader = os.environ.get("FIDO_PCSC_READER", "").strip()
     preferred = os.environ.get("FIDO_USB_PATH", "").strip()
-    if not re.fullmatch(r"/dev/hidraw[0-9]+", preferred):
+    if not reader and not re.fullmatch(r"/dev/hidraw[0-9]+", preferred):
         print("ERR path")
         sys.exit(2)
-    if CtapHidDevice is None:
+    if Ctap2 is None or (not reader and CtapHidDevice is None):
         print(f"ERR {_FIDO2_IMPORT_ERROR or 'python-fido2 missing'}")
         sys.exit(1)
 
     device = None
     lines: list[str] = []
     try:
-        device = _open_key(preferred)
+        if reader:
+            from ctap_pcsc import open_pcsc_device
+
+            device = open_pcsc_device(reader)
+        else:
+            device = _open_key(preferred)
         ctap = Ctap2(device)
         client = ClientPin(ctap)
         if action == "retries":
