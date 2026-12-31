@@ -1,6 +1,7 @@
 #include "key_manage.h"
 
 #include "ctap_hid.h"
+#include "ctap_pcsc.h"
 
 #include <cctype>
 #include <cerrno>
@@ -89,14 +90,21 @@ bool parse_helper_line(const std::string& line, int* retries, std::string& error
     return false;
 }
 
-bool run_helper(const std::string& hidraw_path,
+bool run_helper(const std::string& key_path,
                 const char* action,
                 std::string stdin_body,
                 int* retries,
                 std::string& error) {
-    if (!is_hidraw_path(hidraw_path)) {
+    const bool pcsc = is_pcsc_path(key_path);
+    if (!pcsc && !is_hidraw_path(key_path)) {
         secure_clear(stdin_body);
         error = "USB key required";
+        return false;
+    }
+    const std::string reader = pcsc ? pcsc_reader_from_path(key_path) : std::string();
+    if (pcsc && reader.empty()) {
+        secure_clear(stdin_body);
+        error = "PC/SC reader missing";
         return false;
     }
     const std::string script = find_key_manage_script();
@@ -140,15 +148,13 @@ bool run_helper(const std::string& hidraw_path,
         ::close(out_pipe[0]);
         ::close(out_pipe[1]);
 
-        const std::string path_env = "FIDO_USB_PATH=" + hidraw_path;
+        const std::string path_env = pcsc ? ("FIDO_PCSC_READER=" + reader) : ("FIDO_USB_PATH=" + key_path);
         const std::string script_copy = script;
         char python[] = "/usr/bin/python3";
         char* argv[] = {python, const_cast<char*>(script_copy.c_str()), const_cast<char*>(action), nullptr};
-        char path_buf[64];
-        std::snprintf(path_buf, sizeof(path_buf), "%s", path_env.c_str());
         char env_path[] = "PATH=/usr/bin:/bin";
         char env_unbuf[] = "PYTHONUNBUFFERED=1";
-        char* envp[] = {env_path, env_unbuf, path_buf, nullptr};
+        char* envp[] = {env_path, env_unbuf, const_cast<char*>(path_env.c_str()), nullptr};
         execve(python, argv, envp);
         _exit(127);
     }

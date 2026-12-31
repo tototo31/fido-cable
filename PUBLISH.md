@@ -27,8 +27,8 @@ Portal: <https://dev.cardputer.cc/#/upload>
 ## Listing
 
 - Application name: `Fido CaBLE`
-- One-line summary (maximum 80 characters): `Hybrid passkey QR scanner with USB hidraw CTAP proxy`
-- Description: `Acts as the authenticator-side hybrid (caBLE/PXP) bridge on Cardputer Zero: scan the browser QR with the camera, then proxy CTAP2 requests to a physical security key attached over USB hidraw.`
+- One-line summary (maximum 80 characters): `Hybrid passkey QR scanner for USB keys and NFC FIDO cards`
+- Description: `Turns Cardputer Zero into the authenticator side of a hybrid passkey login. Scan the browser QR with the camera, then proxy CTAP2 to a USB FIDO key or an NFC FIDO card over PC/SC. A PIN is requested only when the login asks for user verification.`
 - Categories (maximum 6): `Hardware & IoT`, `Security`
 - Share code: `FIDO`
 

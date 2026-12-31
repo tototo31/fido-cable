@@ -5,6 +5,18 @@ from fido2.hid import CtapHidDevice
 
 
 def select_usb_device():
+    reader = os.environ.get("FIDO_PCSC_READER", "").strip()
+    if reader:
+        from ctap_pcsc import open_pcsc_device
+
+        try:
+            device = open_pcsc_device(reader)
+        except Exception as exc:
+            print(f"No PC/SC CTAP device found: {exc}")
+            sys.exit(1)
+        print(f"Relaying CTAP messages to PC/SC reader: {reader}")
+        return device
+
     preferred = os.environ.get("FIDO_USB_PATH", "").strip()
     devices = list(CtapHidDevice.list_devices())
     if not devices:

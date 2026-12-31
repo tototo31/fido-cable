@@ -18,6 +18,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace viewmodel {
@@ -122,6 +123,8 @@ private:
     void publish_reader_presence(bool present);
     void apply_visible_devices();
     void rebuild_listed_cards();
+    void sync_selected_authenticator();
+    bool card_is_fido(const platform::PcscReader& reader);
     void publish_keys_list_status();
     int list_row_count() const;
     void clamp_list_row();
@@ -159,10 +162,11 @@ private:
     bool hidraw_present_{false};
     bool pcsc_reader_present_{false};
     bool show_pcsc_{false};
-    // Last Ready reader list, kept across a single Error so the bridge line does not flicker.
+    // Last Ready reader list, kept across a single Error so the reader line does not flicker.
     std::vector<platform::PcscReader> bridge_readers_;
     // Card rows drawn on the hidraw list, in the same order as the cursor.
     std::vector<platform::PcscReader> listed_cards_;
+    std::unordered_map<std::string, bool> fido_card_cache_;
     int list_row_{0};
     bool card_row_selected_{false};
     int session_phase_{0};

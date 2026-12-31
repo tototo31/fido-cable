@@ -1,6 +1,6 @@
 #pragma once
 
-// Minimal Linux pcsc-lite ABI for reader status and a one-shot card connect.
+// Minimal Linux pcsc-lite ABI for reader status, card connect, and APDU transmit.
 // Non-Apple wintypes.h defines LONG as long and DWORD as unsigned long.
 // On aarch64 those are 8 bytes. Narrowing them to int32_t breaks SCARD_READERSTATE.
 
@@ -49,9 +49,18 @@ struct pcsc_reader_state {
     unsigned char rgbAtr[PCSC_MAX_ATR_SIZE];
 };
 
+// Linux pcsc-lite SCARD_IO_REQUEST: DWORD dwProtocol; DWORD cbPciLength.
+struct pcsc_io_request {
+    pcsc_dword dwProtocol;
+    pcsc_dword cbPciLength;
+};
+
 static_assert(sizeof(pcsc_long) == sizeof(void*), "pcsc-lite LONG matches pointer width on Linux");
+static_assert(sizeof(pcsc_dword) == sizeof(unsigned long), "pcsc-lite DWORD is unsigned long");
 static_assert(alignof(pcsc_reader_state) == alignof(void*), "reader state alignment");
 static_assert(sizeof(pcsc_reader_state) == 80, "SCARD_READERSTATE is 80 bytes on LP64");
+static_assert(sizeof(pcsc_io_request) == 2 * sizeof(pcsc_dword), "SCARD_IO_REQUEST is two DWORDs");
+static_assert(sizeof(pcsc_io_request) == 16, "SCARD_IO_REQUEST is 16 bytes on LP64");
 
 extern "C" {
 
@@ -83,5 +92,12 @@ pcsc_long SCardStatus(pcsc_handle card,
                       unsigned char* atr,
                       pcsc_dword* atr_length);
 pcsc_long SCardDisconnect(pcsc_handle card, pcsc_dword disposition);
+pcsc_long SCardTransmit(pcsc_handle card,
+                        const pcsc_io_request* send_pci,
+                        const unsigned char* send_buffer,
+                        pcsc_dword send_length,
+                        pcsc_io_request* recv_pci,
+                        unsigned char* recv_buffer,
+                        pcsc_dword* recv_length);
 
 }

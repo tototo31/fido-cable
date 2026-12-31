@@ -406,6 +406,7 @@ file(GLOB_RECURSE FIDO_SOURCES CONFIGURE_DEPENDS
 add_library(${PROJECT_NAME}_fido STATIC ${FIDO_SOURCES})
 target_include_directories(${PROJECT_NAME}_fido PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src/fido"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/platform"
 )
 find_package(Threads REQUIRED)
 target_link_libraries(${PROJECT_NAME}_fido PUBLIC Threads::Threads)
@@ -540,6 +541,8 @@ if(NOT USE_DESKTOP)
     message(STATUS "Using libpcsclite: ${_pcsclite}")
     target_compile_definitions(${PROJECT_NAME}_platform PRIVATE HAVE_PCSCLITE=1)
     target_link_libraries(${PROJECT_NAME}_platform PUBLIC "${_pcsclite}")
+    target_compile_definitions(${PROJECT_NAME}_fido PRIVATE HAVE_PCSCLITE=1)
+    target_link_libraries(${PROJECT_NAME}_fido PUBLIC "${_pcsclite}")
     set(APP_LINKED_PCSCLITE TRUE)
 endif()
 
