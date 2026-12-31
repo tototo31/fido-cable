@@ -2,7 +2,7 @@
   "app_name": "Fido CaBLE",
   "package_name": "fido-cable",
   "version": "0.5.0",
-  "description": "Scan browser hybrid passkey QR codes and proxy CTAP2 to a USB FIDO key",
+  "description": "Turns Cardputer Zero into the authenticator side of a hybrid passkey login. Scan the browser QR with the camera, then proxy CTAP2 to a USB FIDO key or an NFC FIDO card over PC/SC. A PIN is requested only when the login asks for user verification.",
 
   "store": {
     "summary": "Hybrid passkey QR scanner for USB keys and NFC FIDO cards",

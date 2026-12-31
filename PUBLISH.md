@@ -37,10 +37,10 @@ Portal: <https://dev.cardputer.cc/#/upload>
 - 256 x 256 source icon: `assets/images/fido-cable.png`
 - Additional source icons: `assets/images/fido-cable_80.png`, `assets/images/fido-cable_100.png`
 - Icon packaged in `.deb`: `share/images/fido-cable.png`
-- Screenshot 1 (320 x 170): `screenshot/01-keys.png` — FIDO Keys, ACS AFD FIDO 072FB308, getInfo OK
+- Screenshot 1 (320 x 170): `screenshot/01-keys.png` — FIDO Keys, 1 key(s), ACS AFD FIDO 072FB308, Fn+H Help
 - Screenshot 2 (320 x 170): `screenshot/02-scan-qr.png` — Scan QR camera view
 - Screenshot 3 (320 x 170): `screenshot/03-hybrid-pin.png` — Hybrid Register, Enter key PIN
-- Screenshot 4 (320 x 170): `screenshot/04-key-info.png` — Key Info versions, S PIN
+- Screenshot 4 (320 x 170): `screenshot/04-key-info.png` — Key Info, getInfo OK, S PIN
 - Optional screenshot 5 (portal supports up to 6): unused
 - Optional screenshot 6 (portal supports up to 6): unused
 
