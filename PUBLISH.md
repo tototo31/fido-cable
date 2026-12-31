@@ -52,16 +52,18 @@ Portal: <https://dev.cardputer.cc/#/upload>
 - [x] Control fields contain Package, Version, Architecture, and Maintainer.
 - [x] Architecture is appropriate for the package (`arm64` for native binaries).
 - [x] APPLaunch `.desktop`, executable, and PNG icon exist inside the package.
-- [ ] Package name ownership and update version are valid.
+- [x] Package name ownership and update version are valid.
 - [x] Listing copy and categories have been reviewed.
 - [x] Four clean 320 x 170 baseline screenshots exist.
 - [x] No credentials, tokens, or private server details are embedded.
-- [ ] The user explicitly approved external submission.
+- [x] The user explicitly approved external submission.
 
 ## Submission Result
 
-- Status: `not submitted`
-- Submitted at: TODO
-- Portal message: TODO
-- Actions URL: TODO
-- Tracking or pull-request URL: TODO
+- Status: `submitted`
+- Submitted at: `2026-12-31 16:11:09 -0600`
+- Portal message: `Submitted, the server is doing final verification; after passing, a release PR will be automatically generated.`
+- Actions URL: https://github.com/CardputerZero/packages/actions/runs/53046435141
+- Tracking or pull-request URL: https://github.com/CardputerZero/packages/pull/2165
+
+Process Web Submission completed successfully. This is the first release of `fido-cable`, so the packages PR stays open until a real-device demo video is posted in the PR comments and a maintainer merges it. Validate Package PR is awaiting maintainer approval: https://github.com/CardputerZero/packages/actions/runs/53046474612
