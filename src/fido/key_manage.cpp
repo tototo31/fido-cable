@@ -2,6 +2,8 @@
 
 #include "ctap_hid.h"
 #include "ctap_pcsc.h"
+#include "ctap_st25r.h"
+#include "st25r_proxy.h"
 
 #include <cctype>
 #include <cerrno>
@@ -96,7 +98,8 @@ bool run_helper(const std::string& key_path,
                 int* retries,
                 std::string& error) {
     const bool pcsc = is_pcsc_path(key_path);
-    if (!pcsc && !is_hidraw_path(key_path)) {
+    const bool st25r = is_st25r_path(key_path);
+    if (!pcsc && !st25r && !is_hidraw_path(key_path)) {
         secure_clear(stdin_body);
         error = "USB key required";
         return false;
@@ -107,8 +110,15 @@ bool run_helper(const std::string& key_path,
         error = "PC/SC reader missing";
         return false;
     }
+    if (st25r && !St25rCtapProxy::instance().start(error)) {
+        secure_clear(stdin_body);
+        return false;
+    }
     const std::string script = find_key_manage_script();
     if (script.empty()) {
+        if (st25r) {
+            St25rCtapProxy::instance().stop();
+        }
         secure_clear(stdin_body);
         error = "PIN helper missing";
         return false;
@@ -117,6 +127,9 @@ bool run_helper(const std::string& key_path,
     int in_pipe[2] = {-1, -1};
     int out_pipe[2] = {-1, -1};
     if (pipe(in_pipe) != 0 || pipe(out_pipe) != 0) {
+        if (st25r) {
+            St25rCtapProxy::instance().stop();
+        }
         secure_clear(stdin_body);
         error = "PIN pipe failed";
         return false;
@@ -124,6 +137,9 @@ bool run_helper(const std::string& key_path,
 
     const pid_t pid = fork();
     if (pid < 0) {
+        if (st25r) {
+            St25rCtapProxy::instance().stop();
+        }
         secure_clear(stdin_body);
         ::close(in_pipe[0]);
         ::close(in_pipe[1]);
@@ -148,7 +164,8 @@ bool run_helper(const std::string& key_path,
         ::close(out_pipe[0]);
         ::close(out_pipe[1]);
 
-        const std::string path_env = pcsc ? ("FIDO_PCSC_READER=" + reader) : ("FIDO_USB_PATH=" + key_path);
+        const std::string path_env = st25r ? ("FIDO_ST25R_SOCK=" + St25rCtapProxy::instance().socket_path())
+                                           : (pcsc ? ("FIDO_PCSC_READER=" + reader) : ("FIDO_USB_PATH=" + key_path));
         const std::string script_copy = script;
         char python[] = "/usr/bin/python3";
         char* argv[] = {python, const_cast<char*>(script_copy.c_str()), const_cast<char*>(action), nullptr};
@@ -204,6 +221,9 @@ bool run_helper(const std::string& key_path,
         kill(pid, SIGKILL);
         waitpid(pid, &status, 0);
         ::close(out_pipe[0]);
+        if (st25r) {
+            St25rCtapProxy::instance().stop();
+        }
         error = "Key timed out";
         return false;
     }
@@ -219,6 +239,9 @@ bool run_helper(const std::string& key_path,
 
     const auto nl = output.find('\n');
     const std::string line = output.substr(0, nl == std::string::npos ? output.size() : nl);
+    if (st25r) {
+        St25rCtapProxy::instance().stop();
+    }
     if (line.empty()) {
         error = "PIN helper failed";
         return false;

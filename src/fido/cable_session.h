@@ -15,7 +15,7 @@
 namespace fido {
 
 // Hybrid CMHD session: after a browser QR is scanned, advertise proximity and
-// proxy CTAP2 requests to a selected hidraw key or PC/SC FIDO card.
+// proxy CTAP2 requests to a selected hidraw key, PC/SC FIDO card, or ST25R cap card.
 class CableSession {
 public:
     using StatusCallback = std::function<void(CableState state, const std::string& status)>;

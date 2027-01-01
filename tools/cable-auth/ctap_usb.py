@@ -5,6 +5,18 @@ from fido2.hid import CtapHidDevice
 
 
 def select_usb_device():
+    st25r_sock = os.environ.get("FIDO_ST25R_SOCK", "").strip()
+    if st25r_sock:
+        from ctap_st25r import open_st25r_device
+
+        try:
+            device = open_st25r_device(st25r_sock)
+        except Exception as exc:
+            print(f"No ST25R CTAP device found: {exc}")
+            sys.exit(1)
+        print("Relaying CTAP messages to ST25R cap card")
+        return device
+
     reader = os.environ.get("FIDO_PCSC_READER", "").strip()
     if reader:
         from ctap_pcsc import open_pcsc_device
