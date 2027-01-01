@@ -1,6 +1,6 @@
 # Fido CaBLE
 
-Fido CaBLE turns a Cardputer Zero into the authenticator side of a hybrid passkey login. Plug in a USB FIDO key or present an NFC FIDO card, scan the browser `FIDO:/` QR code, and the app proxies CTAP2 to that key. PC/SC smart-card readers are part of the same Keys screen.
+Fido CaBLE turns a Cardputer Zero into the authenticator side of a hybrid passkey login. Plug in a USB FIDO key or present an NFC FIDO card, scan the browser `FIDO:/` QR code, and the app proxies CTAP2 to that key. PC/SC smart-card readers and the Cap CC1101 ST25R NFC reader are part of the same Keys screen.
 
 Source: [https://github.com/tototo31/fido-cable](https://github.com/tototo31/fido-cable)
 
@@ -11,21 +11,25 @@ Source: [https://github.com/tototo31/fido-cable](https://github.com/tototo31/fid
 3. Starts a caBLE/PXP session and proxies CTAP2 CBOR to the selected key.
 4. Lists PC/SC readers and cards through `pcscd`. Key `5` opens the reader list. A present or mute card also appears as a row on the Keys list.
 5. Speaks CTAP over PC/SC to a present card that answers the FIDO applet. That card is a key on the Keys list.
+6. Speaks CTAP to a present FIDO card on the Cap CC1101 ST25R reader. That card is a key on the Keys list.
 
-The live caBLE path is the packaged Python helper at `/usr/share/fido-cable/cable-auth/main.py`. It handles BLE advertisement, the tunnel, USB CTAP, and CTAP over PC/SC. A PIN is requested only when the CTAP request asks for user verification.
+The live caBLE path is the packaged Python helper at `/usr/share/fido-cable/cable-auth/main.py`. It handles BLE advertisement, the tunnel, USB CTAP, CTAP over PC/SC, and CTAP through the ST25R cap proxy. A PIN is requested only when the CTAP request asks for user verification.
 
 ## Requirements
 
 Device package `fido-cable` depends on:
 
-- USB host and a FIDO hidraw key, or a PC/SC reader with an NFC FIDO card
+- USB host and a FIDO hidraw key, a PC/SC reader with an NFC FIDO card, or a FIDO card on the Cap CC1101 ST25R reader
 - Camera, `libcamera0.8`, and `libzbar0t64`
 - Bluetooth (`bluez`) and the Python caBLE helper dependencies
 - PC/SC: `libpcsclite1`, `pcscd`, and `libccid`
+- Cap NFC: `libgpiod3`, `/dev/spidev0.2`, and the `spi0-spidev2-gpio22-overlay` overlay
 
 PC/SC is required. Installing the package pulls in `pcscd` and `libccid`. Key `5` opens the reader list. If the daemon is stopped, that list reports `PC/SC daemon down`.
 
 A present PC/SC card that answers the FIDO applet is a key on the Keys list. Key `8` opens Key Info and `getInfo`. PIN set and change work. A hybrid session can use that card if it stays in the reader field. A present non-FIDO card still opens the Card screen with ATR and protocol.
+
+A present FIDO card on the ST25R cap is also a key on the Keys list. Key `8` opens Key Info and `getInfo`. PIN set and change work. A hybrid session can use that card if it stays on the cap. A non-FIDO tag on the cap is not added as a reader. When the ST25R SPI reader is detected and ready, Keys shows `Cap NFC` on the status row. If `/dev/spidev0.2` is missing, add `dtoverlay=spi0-spidev2-gpio22-overlay` to `config.txt` and reboot. Close the official Cap-CC1101-NFC app before using the cap in Fido CaBLE.
 
 Enable USB host (`extport_usb`) before plugging in a security key. `/dev/hidraw*` may need udev rules or membership in a group that can open hidraw.
 
@@ -46,12 +50,12 @@ On the Keys page, the bottom bar maps keys `4` through `8` from left to right. T
 
 Screens:
 
-- **Keys**: USB hidraw FIDO keys, a present PC/SC card that answers the FIDO applet, and a present or mute non-FIDO card as an extra row.
+- **Keys**: USB hidraw FIDO keys, a present PC/SC card that answers the FIDO applet, a present ST25R cap FIDO card, and a present or mute non-FIDO PC/SC card as an extra row. When the ST25R SPI reader is detected and ready, the Keys status row shows `Cap NFC`.
 - **Readers**: CCID reader list. Key `5` returns to the USB keys. Key `8` reads a card.
 - **Card**: ATR and T=0 or T=1 protocol for the selected non-FIDO card.
-- **Key Info**: `getInfo` for the selected USB key or FIDO card. `S` starts set or change PIN.
+- **Key Info**: `getInfo` for the selected USB key, PC/SC FIDO card, or ST25R cap FIDO card. `S` starts set or change PIN.
 - **Scan QR**: camera preview and `FIDO:/` decode.
-- **Hybrid**: caBLE session status. `Enter` proxies `getInfo`. The session asks for the key PIN only when the request requires it. An NFC FIDO card must stay in the reader field.
+- **Hybrid**: caBLE session status. `Enter` proxies `getInfo`. The session asks for the key PIN only when the request requires it. An NFC FIDO card must stay in the reader field or on the ST25R cap.
 
 A YubiKey is listed once from its USB hidraw interface. Its CCID reader stays off the Keys list while the hidraw interface is present. A separate NFC reader still appears.
 
@@ -76,7 +80,7 @@ sudo apt-get install --reinstall --no-install-recommends -y "./Fido CaBLE_0.5.0_
 To confirm the runtime packages, including PC/SC:
 
 ```shell
-apt-cache policy python3-fido2 python3-cbor2 python3-cryptography python3-dbus python3-gi python3-websockets bluez libcamera0.8 libzbar0t64 libpcsclite1 pcscd libccid
+apt-cache policy python3-fido2 python3-cbor2 python3-cryptography python3-dbus python3-gi python3-websockets bluez libcamera0.8 libzbar0t64 libpcsclite1 pcscd libccid libgpiod3
 ```
 
 Or simulate the install:
@@ -104,7 +108,7 @@ REMOTE_USER=<user> REMOTE_HOST=<device-ip> ./deploy.sh
 
 `deploy.sh` copies the `.deb`. Install it on the device with `apt` as shown above.
 
-A Linux desktop simulator is available for UI work. It uses a mock key, emits a sample QR URI, and does not offer PC/SC:
+A Linux desktop simulator is available for UI work. It uses a mock key, emits a sample QR URI, and does not offer PC/SC or the ST25R cap:
 
 ```shell
 sudo apt install -y build-essential cmake ninja-build libpng-dev libjpeg-dev libfmt-dev libsdl2-dev libfreetype-dev zlib1g-dev

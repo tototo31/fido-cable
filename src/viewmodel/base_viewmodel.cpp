@@ -10,16 +10,20 @@
 #include "theme.h"
 #include "ctap_hid.h"
 #include "ctap_pcsc.h"
+#include "ctap_st25r.h"
 #include "hidraw_enumerator.h"
 #include "key_manage.h"
 #include "qr_parser.h"
+#include "st25r_cap.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <chrono>
 #include <sstream>
 #include <strings.h>
+#include <thread>
 #include <vector>
 
 namespace viewmodel {
@@ -119,10 +123,14 @@ bool contains_ci(const std::string& text, const char* needle) {
     return found != text.end();
 }
 
+bool is_card_authenticator_path(const std::string& path) {
+    return fido::is_pcsc_path(path) || fido::is_st25r_path(path);
+}
+
 // Yubico USB keys expose a FIDO hidraw interface and a CCID interface.
 // Listing both would show the same physical key twice.
 bool is_yubikey_hid(const fido::HidDeviceInfo& device) {
-    if (device.mock || fido::is_pcsc_path(device.path)) {
+    if (device.mock || is_card_authenticator_path(device.path)) {
         return false;
     }
     if (device.vendor_id == 0x1050) {
@@ -161,6 +169,14 @@ fido::HidDeviceInfo fido_card_device(const platform::PcscReader& reader) {
     info.path = fido::pcsc_path_for_reader(reader.name);
     info.manufacturer = "PC/SC";
     info.product = reader_card_label(reader);
+    return info;
+}
+
+fido::HidDeviceInfo st25r_card_device() {
+    fido::HidDeviceInfo info;
+    info.path = platform::kSt25rPath;
+    info.manufacturer = "ST25R";
+    info.product = "Cap NFC  FIDO card";
     return info;
 }
 
@@ -344,6 +360,7 @@ BaseViewModel::BaseViewModel()
     pcsc_monitor_.set_interrogate_handler(&BaseViewModel::on_pcsc_interrogation, this);
     pcsc_monitor_.set_snapshot_handler(&BaseViewModel::on_pcsc_snapshot, this);
     pcsc_monitor_.start();
+    start_st25r_poll();
     refresh_devices();
     publish_pcsc_if_changed();
     device_poll_timer_ = lv_timer_create(device_poll_timer_cb, 1000, this);
@@ -357,12 +374,15 @@ BaseViewModel::~BaseViewModel() {
     }
     // Join the PC/SC worker before dropping a queued interrogation update.
     pcsc_monitor_.shutdown();
+    stop_st25r_poll();
     lv_async_call_cancel(deliver_cable_status_async, this);
     lv_async_call_cancel(deliver_pcsc_interrogation_async, this);
     lv_async_call_cancel(deliver_pcsc_snapshot_async, this);
+    lv_async_call_cancel(deliver_st25r_snapshot_async, this);
     cable_status_pending_ = false;
     pcsc_interrogation_pending_ = false;
     pcsc_snapshot_queued_.store(false);
+    st25r_snapshot_queued_.store(false);
     cable_->stop();
 }
 
@@ -509,6 +529,10 @@ lv_subject_t* BaseViewModel::hidraw_present_subject() {
 
 lv_subject_t* BaseViewModel::pcsc_reader_present_subject() {
     return pcsc_reader_present_subject_.native();
+}
+
+lv_subject_t* BaseViewModel::st25r_ready_subject() {
+    return st25r_ready_subject_.native();
 }
 
 lv_subject_t* BaseViewModel::card_row_subject() {
@@ -703,6 +727,28 @@ void BaseViewModel::probe_selected_device() {
             publish_all();
             return;
         }
+    } else if (fido::is_st25r_path(device_info->path)) {
+        fido::CtapSt25rDevice device;
+        platform::St25rCap::instance().set_exclusive(true);
+        bool probed = device.open(error) && fido::authenticator_get_info(device, info, error);
+        if (!probed) {
+            device.close();
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            probed = device.open(error) && fido::authenticator_get_info(device, info, error);
+        }
+        if (!device.is_open()) {
+            platform::St25rCap::instance().set_exclusive(false);
+        }
+        if (!probed) {
+            pin_supported_ = false;
+            pin_set_ = false;
+            pin_retries_ = -1;
+            model_.set_status_line(error);
+            model_.set_get_info({});
+            publish_detail();
+            publish_all();
+            return;
+        }
     } else {
         fido::CtapHidDevice device;
         if (!device.open(*device_info, error) || !fido::authenticator_get_info(device, info, error)) {
@@ -772,7 +818,7 @@ void BaseViewModel::begin_key_pin() {
         return;
     }
     const auto* device = model_.selected_device();
-    if (!device || (device->path.rfind("/dev/hidraw", 0) != 0 && !fido::is_pcsc_path(device->path))) {
+    if (!device || (device->path.rfind("/dev/hidraw", 0) != 0 && !is_card_authenticator_path(device->path))) {
         model_.set_status_line("USB key required");
         publish_all();
         return;
@@ -1229,6 +1275,9 @@ void BaseViewModel::rebuild_listed_cards() {
         }
         listed_cards_.push_back(reader);
     }
+    if (st25r_fido_) {
+        devices.push_back(st25r_card_device());
+    }
     model_.set_devices(std::move(devices));
 }
 
@@ -1292,7 +1341,7 @@ void BaseViewModel::publish_devices() {
         const auto& device = devices[i];
         const bool selected = static_cast<int>(i) == list_row_;
         oss << (selected ? ">" : " ");
-        if (fido::is_pcsc_path(device.path)) {
+        if (is_card_authenticator_path(device.path)) {
             oss << device.product;
             continue;
         }
@@ -1353,6 +1402,14 @@ void BaseViewModel::publish_reader_presence(bool present) {
     }
     pcsc_reader_present_ = present;
     pcsc_reader_present_subject_.set(present);
+}
+
+void BaseViewModel::publish_st25r_ready(bool ready) {
+    if (ready == st25r_ready_) {
+        return;
+    }
+    st25r_ready_ = ready;
+    st25r_ready_subject_.set(ready);
 }
 
 namespace {
@@ -1501,6 +1558,9 @@ std::string format_key_detail(const fido::HidDeviceInfo* device,
         if (fido::is_pcsc_path(device->path)) {
             id << flatten_name(device->product.empty() ? "FIDO card" : device->product);
             id << '\n' << flatten_name(fido::pcsc_reader_from_path(device->path));
+        } else if (fido::is_st25r_path(device->path)) {
+            id << flatten_name(device->product.empty() ? "Cap NFC FIDO card" : device->product);
+            id << '\n' << "ST25R cap";
         } else {
             id << flatten_name(device->product.empty() ? "USB key" : device->product);
             std::string meta = flatten_name(device->manufacturer);
@@ -1589,6 +1649,8 @@ std::string format_key_detail(const fido::HidDeviceInfo* device,
         }
         if (device && fido::is_pcsc_path(device->path)) {
             append_block(oss, std::string("PC/SC\n") + flatten_name(fido::pcsc_reader_from_path(device->path)));
+        } else if (device && fido::is_st25r_path(device->path)) {
+            append_block(oss, "Cap NFC\nKeep the card on the cap");
         } else if (device) {
             std::ostringstream usb;
             usb << flatten_name(device->path);
@@ -1617,6 +1679,79 @@ void BaseViewModel::publish_detail() {
     pin.set = pin_set_;
     pin.retries = pin_retries_;
     detail_subject_.set(format_key_detail(device, model_.get_info(), bridge_readers_, pin).c_str());
+}
+
+void BaseViewModel::start_st25r_poll() {
+    if (!platform::St25rCap::instance().supported()) {
+        return;
+    }
+    st25r_stop_.store(false);
+    st25r_thread_ = std::thread([this]() {
+        while (!st25r_stop_.load()) {
+            platform::St25rCapSnapshot snapshot;
+            std::string error;
+            platform::St25rCap::instance().poll_fido(snapshot, error);
+            {
+                std::lock_guard lock(st25r_result_mutex_);
+                pending_st25r_snapshot_ = snapshot;
+                st25r_snapshot_pending_ = true;
+            }
+            if (!st25r_snapshot_queued_.exchange(true)) {
+                lv_async_call(deliver_st25r_snapshot_async, this);
+            }
+            for (int i = 0; i < 10 && !st25r_stop_.load(); ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+        }
+    });
+}
+
+void BaseViewModel::stop_st25r_poll() {
+    st25r_stop_.store(true);
+    if (st25r_thread_.joinable()) {
+        st25r_thread_.join();
+    }
+}
+
+void BaseViewModel::deliver_st25r_snapshot_async(void* user_data) {
+    auto* self = static_cast<BaseViewModel*>(user_data);
+    if (!self) {
+        return;
+    }
+    self->st25r_snapshot_queued_.store(false);
+    self->publish_st25r_if_changed();
+}
+
+void BaseViewModel::publish_st25r_if_changed() {
+    platform::St25rCapSnapshot snapshot;
+    {
+        std::lock_guard lock(st25r_result_mutex_);
+        if (!st25r_snapshot_pending_) {
+            return;
+        }
+        st25r_snapshot_pending_ = false;
+        snapshot = pending_st25r_snapshot_;
+    }
+    if (snapshot.generation == last_st25r_generation_) {
+        return;
+    }
+    last_st25r_generation_ = snapshot.generation;
+    // A live hybrid session already holds the cap. Keep the last FIDO result
+    // and reader-ready state instead of selecting the applet again.
+    if (cable_ && cable_->running()) {
+        return;
+    }
+    publish_st25r_ready(snapshot.reader_ready);
+    const bool fido = snapshot.fido;
+    if (fido == st25r_fido_) {
+        return;
+    }
+    st25r_fido_ = fido;
+    publish_devices();
+    if (model_.current_page() == model::AppPage::Keys) {
+        publish_keys_list_status();
+        status_subject_.set(model_.status_line().c_str());
+    }
 }
 
 void BaseViewModel::publish_session_visuals() {

@@ -15,6 +15,7 @@ protected:
 
 private:
     void apply_source();
+    void apply_cap_indicator();
     void rebuild_list();
     void rebuild_readers();
     static void source_changed_cb(lv_observer_t* observer, lv_subject_t* subject);
@@ -25,6 +26,7 @@ private:
     lv_obj_t* list_{nullptr};
     lv_obj_t* pcsc_status_{nullptr};
     lv_obj_t* pcsc_list_{nullptr};
+    lv_obj_t* cap_status_{nullptr};
     lv_obj_t* hint_{nullptr};
 };
 

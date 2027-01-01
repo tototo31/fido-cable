@@ -433,6 +433,9 @@ file(GLOB_RECURSE PLATFORM_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/*.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/*.cpp"
 )
+if(USE_DESKTOP)
+    list(FILTER PLATFORM_SOURCES EXCLUDE REGEX ".*/src/platform/st25r/.*")
+endif()
 
 add_library(${PROJECT_NAME}_platform 
     STATIC
@@ -443,6 +446,8 @@ target_include_directories(${PROJECT_NAME}_platform
     PUBLIC
         ${LVGL_INCLUDE_DIR}
         "${CMAKE_CURRENT_SOURCE_DIR}/src/platform"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/st25r"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/logger"
 )
 
 target_compile_definitions(${PROJECT_NAME}_platform
@@ -459,6 +464,7 @@ target_link_libraries(${PROJECT_NAME}_platform
         lvgl
         quirc
         Threads::Threads
+        logger
 )
 
 set(APP_LINKED_PCSCLITE FALSE)
@@ -544,6 +550,26 @@ if(NOT USE_DESKTOP)
     target_compile_definitions(${PROJECT_NAME}_fido PRIVATE HAVE_PCSCLITE=1)
     target_link_libraries(${PROJECT_NAME}_fido PUBLIC "${_pcsclite}")
     set(APP_LINKED_PCSCLITE TRUE)
+
+    set(APP_GPIOD_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.cache/libgpiod-dev/root")
+    set(APP_GPIOD_INCLUDE "${APP_GPIOD_ROOT}/usr/include")
+    set(_gpiod "")
+    foreach(_hint IN LISTS CM0_LIBRARY_HINTS)
+        if(EXISTS "${_hint}/libgpiod.so.3")
+            set(_gpiod "${_hint}/libgpiod.so.3")
+            break()
+        endif()
+    endforeach()
+    if(NOT EXISTS "${APP_GPIOD_INCLUDE}/gpiod.h")
+        message(FATAL_ERROR "gpiod.h missing; extract libgpiod-dev arm64 into .cache/libgpiod-dev/root")
+    endif()
+    if(NOT _gpiod)
+        message(FATAL_ERROR "libgpiod.so.3 missing in sysroot; ST25R cap GPIO needs libgpiod")
+    endif()
+    message(STATUS "Using libgpiod: ${_gpiod}")
+    target_include_directories(${PROJECT_NAME}_platform PRIVATE "${APP_GPIOD_INCLUDE}")
+    target_compile_definitions(${PROJECT_NAME}_platform PRIVATE GPIOD_V2=1 HAVE_GPIOD=1)
+    target_link_libraries(${PROJECT_NAME}_platform PUBLIC "${_gpiod}")
 endif()
 
 # ====================================================

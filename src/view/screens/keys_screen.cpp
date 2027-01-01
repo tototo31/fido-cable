@@ -19,6 +19,8 @@ void KeysScreen::build_content(lv_obj_t* content) {
     lv_label_bind_text(status_, view_model().status_subject(), nullptr);
     auto* status_font = assets().load_standard_font(12, app::StandardFontWeight::Regular);
     lv_obj_set_style_text_font(status_, status_font ? status_font : &lv_font_montserrat_12, 0);
+    lv_obj_set_width(status_, 220);
+    lv_label_set_long_mode(status_, LV_LABEL_LONG_DOT);
     lv_obj_align(status_, LV_ALIGN_TOP_LEFT, 8, 4);
     reactive::bind_theme(status_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
 
@@ -39,8 +41,16 @@ void KeysScreen::build_content(lv_obj_t* content) {
 
     pcsc_status_ = lv_label_create(content);
     lv_obj_set_style_text_font(pcsc_status_, status_font ? status_font : &lv_font_montserrat_12, 0);
+    lv_obj_set_width(pcsc_status_, 220);
+    lv_label_set_long_mode(pcsc_status_, LV_LABEL_LONG_DOT);
     lv_obj_align(pcsc_status_, LV_ALIGN_TOP_LEFT, 8, 4);
     reactive::bind_theme(pcsc_status_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
+
+    cap_status_ = lv_label_create(content);
+    lv_label_set_text(cap_status_, "Cap NFC");
+    lv_obj_set_style_text_font(cap_status_, status_font ? status_font : &lv_font_montserrat_12, 0);
+    lv_obj_align(cap_status_, LV_ALIGN_TOP_RIGHT, -8, 4);
+    lv_obj_add_flag(cap_status_, LV_OBJ_FLAG_HIDDEN);
 
     pcsc_list_ = lv_obj_create(content);
     lv_obj_remove_style_all(pcsc_list_);
@@ -65,14 +75,29 @@ void KeysScreen::build_content(lv_obj_t* content) {
     reactive::observe_obj(content, view_model().show_pcsc_subject(), source_changed_cb, this);
     reactive::observe_obj(content, view_model().pcsc_available_subject(), source_changed_cb, this);
     reactive::observe_obj(content, view_model().card_row_subject(), source_changed_cb, this);
+    reactive::observe_obj(content, view_model().st25r_ready_subject(), source_changed_cb, this);
     reactive::observe_obj(content, view_model().dark_mode_subject(), source_changed_cb, this);
     reactive::observe_obj(content, view_model().accent_subject(), source_changed_cb, this);
     apply_source();
 }
 
+void KeysScreen::apply_cap_indicator() {
+    if (!cap_status_ || !lv_obj_is_valid(cap_status_)) {
+        return;
+    }
+    if (!view_model().st25r_ready()) {
+        lv_obj_add_flag(cap_status_, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    const auto colors = view::palette(view_model().is_dark_mode(), view_model().accent());
+    lv_obj_set_style_text_color(cap_status_, colors.success, 0);
+    lv_obj_remove_flag(cap_status_, LV_OBJ_FLAG_HIDDEN);
+}
+
 void KeysScreen::apply_source() {
     const auto colors = view::palette(view_model().is_dark_mode(), view_model().accent());
     lv_obj_set_style_text_color(hint_, colors.text_disabled, 0);
+    apply_cap_indicator();
 
     const bool show_pcsc = view_model().showing_pcsc();
     if (show_pcsc) {

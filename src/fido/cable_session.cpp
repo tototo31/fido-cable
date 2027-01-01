@@ -2,6 +2,8 @@
 
 #include "ctap2.h"
 #include "ctap_pcsc.h"
+#include "ctap_st25r.h"
+#include "st25r_proxy.h"
 
 #include <algorithm>
 #include <cctype>
@@ -338,6 +340,7 @@ void CableSession::stop() {
     if (worker_.joinable()) {
         worker_.join();
     }
+    St25rCtapProxy::instance().stop();
     running_ = false;
     device_.close();
     set_awaiting_pin(false);
@@ -429,10 +432,16 @@ bool CableSession::spawn_live_helper(const QrPayload& qr, const HidDeviceInfo& k
         argv.push_back(const_cast<char*>(qr.raw_uri.c_str()));
         argv.push_back(nullptr);
 
-        // Prefer the selected hidraw, or the selected PC/SC reader for an NFC card.
+        // Prefer the selected hidraw, PC/SC reader, or the ST25R cap proxy socket.
         unsetenv("FIDO_USB_PATH");
         unsetenv("FIDO_PCSC_READER");
-        if (is_pcsc_path(key.path)) {
+        unsetenv("FIDO_ST25R_SOCK");
+        if (is_st25r_path(key.path)) {
+            const std::string sock = St25rCtapProxy::instance().socket_path();
+            if (!sock.empty()) {
+                setenv("FIDO_ST25R_SOCK", sock.c_str(), 1);
+            }
+        } else if (is_pcsc_path(key.path)) {
             const std::string reader = pcsc_reader_from_path(key.path);
             if (!reader.empty()) {
                 setenv("FIDO_PCSC_READER", reader.c_str(), 1);
@@ -620,7 +629,13 @@ void CableSession::worker_main(QrPayload qr, HidDeviceInfo key) {
         // Live path: Python helper owns BLE advert + WSS + USB hidraw.
         std::string error;
         set_state(CableState::Advertising, "Starting caBLE helper...");
+        if (is_st25r_path(key.path) && !St25rCtapProxy::instance().start(error)) {
+            set_state(CableState::Failed, error);
+            running_ = false;
+            return;
+        }
         if (!spawn_live_helper(qr, key, error)) {
+            St25rCtapProxy::instance().stop();
             set_state(CableState::Failed, error);
             running_ = false;
             return;
@@ -631,6 +646,7 @@ void CableSession::worker_main(QrPayload qr, HidDeviceInfo key) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
         stop_helper();
+        St25rCtapProxy::instance().stop();
         running_ = false;
         if (state() != CableState::Completed && state() != CableState::Failed) {
             set_state(CableState::Idle, "Stopped");

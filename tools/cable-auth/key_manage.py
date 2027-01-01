@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-shot CTAP PIN management for a selected hidraw key or PC/SC reader.
+"""One-shot CTAP PIN management for a selected hidraw key, PC/SC reader, or ST25R cap.
 
 PIN bytes arrive on stdin, never on the command line:
   retries
@@ -79,19 +79,24 @@ def main() -> None:
         print("ERR command")
         sys.exit(2)
     action = sys.argv[1]
+    st25r_sock = os.environ.get("FIDO_ST25R_SOCK", "").strip()
     reader = os.environ.get("FIDO_PCSC_READER", "").strip()
     preferred = os.environ.get("FIDO_USB_PATH", "").strip()
-    if not reader and not re.fullmatch(r"/dev/hidraw[0-9]+", preferred):
+    if not st25r_sock and not reader and not re.fullmatch(r"/dev/hidraw[0-9]+", preferred):
         print("ERR path")
         sys.exit(2)
-    if Ctap2 is None or (not reader and CtapHidDevice is None):
+    if Ctap2 is None or (not st25r_sock and not reader and CtapHidDevice is None):
         print(f"ERR {_FIDO2_IMPORT_ERROR or 'python-fido2 missing'}")
         sys.exit(1)
 
     device = None
     lines: list[str] = []
     try:
-        if reader:
+        if st25r_sock:
+            from ctap_st25r import open_st25r_device
+
+            device = open_st25r_device(st25r_sock)
+        elif reader:
             from ctap_pcsc import open_pcsc_device
 
             device = open_pcsc_device(reader)

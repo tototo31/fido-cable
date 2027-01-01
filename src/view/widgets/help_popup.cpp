@@ -211,6 +211,7 @@ void HelpPopup::update_rows(model::AppPage page) {
             {"R", "Restart the session"},
             {"ESC", "Back to keys"},
             {"PIN", "Asked only if required"},
+            {"Card", "Keep it on reader/cap"},
         };
         fill("HYBRID", rows, std::size(rows));
         return;

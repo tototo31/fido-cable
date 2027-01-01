@@ -9,6 +9,7 @@
 #include "base_model.h"
 #include "cable_session.h"
 #include "pcsc_status.h"
+#include "st25r_cap.h"
 #include "subjects.h"
 
 #include "lvgl.h"
@@ -18,6 +19,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -53,6 +55,7 @@ public:
     lv_subject_t* pcsc_available_subject();
     lv_subject_t* hidraw_present_subject();
     lv_subject_t* pcsc_reader_present_subject();
+    lv_subject_t* st25r_ready_subject();
     lv_subject_t* quit_requested_subject();
     lv_subject_t* selected_index_subject();
 
@@ -81,6 +84,7 @@ public:
     bool pcsc_supported() const { return pcsc_supported_; }
     bool hidraw_present() const { return hidraw_present_; }
     bool pcsc_reader_present() const { return pcsc_reader_present_; }
+    bool st25r_ready() const { return st25r_ready_; }
     bool showing_pcsc() const { return show_pcsc_; }
     bool card_row_selected() const { return card_row_selected_; }
     lv_subject_t* card_row_subject();
@@ -119,8 +123,12 @@ private:
     void note_client_pin(const fido::GetInfoResult& info);
     void refresh_pin_retries(const fido::HidDeviceInfo& device);
     void publish_pcsc_if_changed();
+    void start_st25r_poll();
+    void stop_st25r_poll();
+    void publish_st25r_if_changed();
     void publish_hidraw_presence();
     void publish_reader_presence(bool present);
+    void publish_st25r_ready(bool ready);
     void apply_visible_devices();
     void rebuild_listed_cards();
     void sync_selected_authenticator();
@@ -136,6 +144,7 @@ private:
     static void deliver_pcsc_interrogation_async(void* user_data);
     static void on_pcsc_snapshot(void* user);
     static void deliver_pcsc_snapshot_async(void* user_data);
+    static void deliver_st25r_snapshot_async(void* user_data);
     static void deliver_cable_status_async(void* user_data);
     static void device_poll_timer_cb(lv_timer_t* timer);
     static std::string devices_fingerprint(const std::vector<fido::HidDeviceInfo>& devices);
@@ -161,12 +170,21 @@ private:
     bool pcsc_supported_{false};
     bool hidraw_present_{false};
     bool pcsc_reader_present_{false};
+    bool st25r_ready_{false};
     bool show_pcsc_{false};
     // Last Ready reader list, kept across a single Error so the reader line does not flicker.
     std::vector<platform::PcscReader> bridge_readers_;
     // Card rows drawn on the hidraw list, in the same order as the cursor.
     std::vector<platform::PcscReader> listed_cards_;
     std::unordered_map<std::string, bool> fido_card_cache_;
+    std::thread st25r_thread_;
+    std::mutex st25r_result_mutex_;
+    platform::St25rCapSnapshot pending_st25r_snapshot_{};
+    bool st25r_snapshot_pending_{false};
+    std::atomic<bool> st25r_snapshot_queued_{false};
+    std::atomic<bool> st25r_stop_{false};
+    uint64_t last_st25r_generation_{~uint64_t{0}};
+    bool st25r_fido_{false};
     int list_row_{0};
     bool card_row_selected_{false};
     int session_phase_{0};
@@ -202,6 +220,7 @@ private:
     reactive::BoolSubject pcsc_available_subject_{false};
     reactive::BoolSubject hidraw_present_subject_{false};
     reactive::BoolSubject pcsc_reader_present_subject_{false};
+    reactive::BoolSubject st25r_ready_subject_{false};
     reactive::BoolSubject card_row_subject_{false};
     reactive::BoolSubject quit_requested_subject_;
     reactive::IntSubject selected_index_subject_;
